@@ -1,0 +1,39 @@
+{{- if .Values.postgresql.enabled }}
+# First-boot bootstrap script executed by PostgreSQL 17 when PGDATA is empty.
+# Uses psql \getenv so passwords are never exposed in process command-line arguments,
+# disables statement/error logging in this superuser session so password-bearing DDL
+# is never written to server logs, and reconciles role passwords with the Secret.
+# Across upgrades, secrets.yaml preserves existing credentials (helm.sh/resource-policy: keep)
+# and rejects role/database renames against a persisted PVC.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "postgresql-init") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "postgresql") | nindent 4 }}
+data:
+  01-init-enmaas.sh: |
+    #!/bin/sh
+    set -eu
+    psql -v ON_ERROR_STOP=1 --quiet --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'EOSQL'
+    SET log_statement = 'none';
+    SET log_min_error_statement = 'panic';
+    SET client_min_messages = 'warning';
+    \getenv maas_user MAAS_USER
+    \getenv maas_db MAAS_DB
+    \getenv maas_pass MAAS_PASSWORD
+    \getenv metering_user METERING_USER
+    \getenv metering_db METERING_DB
+    \getenv metering_pass METERING_PASSWORD
+    SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'maas_user', :'maas_pass')
+      WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'maas_user')\gexec
+    SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'maas_user', :'maas_pass')\gexec
+    SELECT format('CREATE DATABASE %I OWNER %I', :'maas_db', :'maas_user')
+      WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'maas_db')\gexec
+    SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'metering_user', :'metering_pass')
+      WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'metering_user')\gexec
+    SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'metering_user', :'metering_pass')\gexec
+    SELECT format('CREATE DATABASE %I OWNER %I', :'metering_db', :'metering_user')
+      WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'metering_db')\gexec
+    EOSQL
+{{- end }}

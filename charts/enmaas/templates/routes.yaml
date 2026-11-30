@@ -1,0 +1,160 @@
+{{- if .Values.routes.enabled }}
+{{- include "enmaas.validate" . -}}
+{{- $praxisSvc := include "enmaas.componentName" (dict "root" . "component" "praxis") }}
+{{- $meteringSvc := include "enmaas.componentName" (dict "root" . "component" "metering") }}
+{{- $gwHost := include "enmaas.routeGatewayHost" . | trim }}
+{{- $dashHost := include "enmaas.routeDashboardHost" . | trim }}
+{{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
+{{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
+# In praxis-configmap.yaml, the `unified` filter chain serves BOTH OpenAI (Authorization) and
+# Anthropic (x-api-key) GET /v1/models as well as GET /health, so /v1/models and /health route
+# to `unified` whenever unified providers are enabled, and `openai` for OpenAI-only deployments.
+{{- $sharedPort := ternary "unified" "openai" $hasUnified }}
+
+{{- if and .Values.routes.gateway.enabled (or $hasOpenai $hasUnified) }}
+{{- if $gwHost }}
+# OpenShift HAProxy router natively supports multiple path-based Routes in the same namespace
+# sharing one spec.host as long as every Route has a distinct spec.path (matching EnMaaS-opps).
+# This splits OpenAI paths (port openai) and Anthropic/shared paths (port unified) on one host.
+{{- $gwRoutes := list }}
+{{- if $hasOpenai }}
+  {{- $gwRoutes = append $gwRoutes (dict "suffix" "gw-chat"          "path" "/v1/chat/completions" "port" "openai") }}
+  {{- $gwRoutes = append $gwRoutes (dict "suffix" "gw-responses"     "path" "/v1/responses"        "port" "openai") }}
+  {{- $gwRoutes = append $gwRoutes (dict "suffix" "gw-conversations" "path" "/v1/conversations"    "port" "openai") }}
+{{- end }}
+{{- if $hasUnified }}
+  {{- $gwRoutes = append $gwRoutes (dict "suffix" "gw-messages"      "path" "/v1/messages"         "port" "unified") }}
+{{- end }}
+{{- $gwRoutes = append $gwRoutes (dict "suffix" "gw-models"          "path" "/v1/models"           "port" $sharedPort) }}
+{{- $gwRoutes = append $gwRoutes (dict "suffix" "gw-health"          "path" "/health"              "port" $sharedPort) }}
+{{- range $r := $gwRoutes }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" $ "component" $r.suffix) }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" $ "component" "praxis") | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/timeout: {{ $.Values.routes.gateway.timeout | quote }}
+    {{- with $.Values.routes.gateway.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  host: {{ $gwHost | quote }}
+  path: {{ $r.path | quote }}
+  port:
+    targetPort: {{ $r.port }}
+  tls:
+    termination: {{ $.Values.routes.tls.termination }}
+    insecureEdgeTerminationPolicy: {{ $.Values.routes.tls.insecureEdgeTerminationPolicy }}
+  to:
+    kind: Service
+    name: {{ $praxisSvc }}
+{{- end }}
+{{- else }}
+# No explicit gateway host/domain configured; emit hostless Route(s) with OpenShift auto-generated hostnames
+# so every enabled protocol listener remains reachable.
+{{- if and $hasOpenai $hasUnified }}
+{{- range $listener := list (dict "suffix" "gateway-openai" "port" "openai") (dict "suffix" "gateway-unified" "port" "unified") }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" $ "component" $listener.suffix) }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" $ "component" "praxis") | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/timeout: {{ $.Values.routes.gateway.timeout | quote }}
+    {{- with $.Values.routes.gateway.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  port:
+    targetPort: {{ $listener.port }}
+  tls:
+    termination: {{ $.Values.routes.tls.termination }}
+    insecureEdgeTerminationPolicy: {{ $.Values.routes.tls.insecureEdgeTerminationPolicy }}
+  to:
+    kind: Service
+    name: {{ $praxisSvc }}
+{{- end }}
+{{- else }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "gateway") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/timeout: {{ .Values.routes.gateway.timeout | quote }}
+    {{- with .Values.routes.gateway.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  port:
+    targetPort: {{ if $hasOpenai }}openai{{ else }}unified{{ end }}
+  tls:
+    termination: {{ .Values.routes.tls.termination }}
+    insecureEdgeTerminationPolicy: {{ .Values.routes.tls.insecureEdgeTerminationPolicy }}
+  to:
+    kind: Service
+    name: {{ $praxisSvc }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- if .Values.routes.dashboard.enabled }}
+{{- if $dashHost }}
+# Same-namespace path-based OpenShift Routes sharing $dashHost allowlist only public
+# dashboard/UI paths while keeping internal metering endpoints (e.g. /v1/meter) unexposed.
+{{- $dashRoutes := include "enmaas.dashboardRoutesJson" . | fromJsonArray }}
+{{- range $r := $dashRoutes }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" $ "component" $r.suffix) }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" $ "component" "metering") | nindent 4 }}
+  {{- with $.Values.routes.dashboard.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  host: {{ $dashHost | quote }}
+  path: {{ $r.path | quote }}
+  port:
+    targetPort: http
+  tls:
+    termination: {{ $.Values.routes.tls.termination }}
+    insecureEdgeTerminationPolicy: {{ $.Values.routes.tls.insecureEdgeTerminationPolicy }}
+  to:
+    kind: Service
+    name: {{ $meteringSvc }}
+{{- end }}
+{{- else }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "dashboard") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "metering") | nindent 4 }}
+  {{- with .Values.routes.dashboard.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  port:
+    targetPort: http
+  tls:
+    termination: {{ .Values.routes.tls.termination }}
+    insecureEdgeTerminationPolicy: {{ .Values.routes.tls.insecureEdgeTerminationPolicy }}
+  to:
+    kind: Service
+    name: {{ $meteringSvc }}
+{{- end }}
+{{- end }}
+{{- end }}

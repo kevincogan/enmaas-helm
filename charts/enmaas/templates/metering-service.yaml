@@ -1,0 +1,23 @@
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "metering") }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "metering") | nindent 4 }}
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: {{ .Values.metering.ports.metrics | quote }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ .Values.metering.ports.http }}
+      targetPort: http
+      protocol: TCP
+    - name: metrics
+      port: {{ .Values.metering.ports.metrics }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 4 }}

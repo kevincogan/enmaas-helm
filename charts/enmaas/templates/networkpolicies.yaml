@@ -1,0 +1,354 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- include "enmaas.validate" . -}}
+{{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
+{{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
+{{- $extDbPort := int (default 5432 .Values.networkPolicy.externalDatabasePort) }}
+{{- $extDbCidrs := default (list) .Values.networkPolicy.externalDatabaseCidrs }}
+{{- if not .Values.postgresql.enabled }}
+  {{- if eq (len $extDbCidrs) 0 }}
+    {{- fail "networkPolicy.externalDatabaseCidrs must list at least one CIDR when networkPolicy.enabled=true and postgresql.enabled=false." }}
+  {{- end }}
+  {{- range $cidr := $extDbCidrs }}
+    {{- if not $cidr }}
+      {{- fail "networkPolicy.externalDatabaseCidrs must not contain empty CIDR entries." }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $providerPorts := list }}
+{{- if .Values.providers.openai.enabled }}
+  {{- $p := int (default 443 .Values.providers.openai.port) }}
+  {{- if not (has $p $providerPorts) }}{{- $providerPorts = append $providerPorts $p }}{{- end }}
+{{- end }}
+{{- if .Values.providers.anthropic.enabled }}
+  {{- $p := int (default 443 .Values.providers.anthropic.port) }}
+  {{- if not (has $p $providerPorts) }}{{- $providerPorts = append $providerPorts $p }}{{- end }}
+{{- end }}
+{{- if .Values.providers.vertex.enabled }}
+  {{- $p := int (default 443 .Values.providers.vertex.port) }}
+  {{- if not (has $p $providerPorts) }}{{- $providerPorts = append $providerPorts $p }}{{- end }}
+{{- end }}
+{{- range $prov := (default (list) .Values.providers.custom) }}
+  {{- $p := int (default 443 $prov.port) }}
+  {{- if not (has $p $providerPorts) }}{{- $providerPorts = append $providerPorts $p }}{{- end }}
+{{- end }}
+# All chart workloads and the Helm test pod run in .Release.Namespace;
+# podSelector-only peers intentionally restrict intra-stack traffic to this namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "default-deny") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "networkpolicy") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "enmaas.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # Allow DNS resolution for all release pods (including PostgreSQL and Helm test)
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+        - port: 5353
+          protocol: UDP
+        - port: 5353
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "praxis") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "praxis") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.ingressNamespaceLabels | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "enmaas.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+        {{- with .Values.networkPolicy.extraIngressPeers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        {{- if $hasOpenai }}
+        - port: {{ .Values.praxis.ports.openai | int }}
+          protocol: TCP
+        {{- end }}
+        {{- if $hasUnified }}
+        - port: {{ .Values.praxis.ports.unified | int }}
+          protocol: TCP
+        {{- end }}
+        - port: {{ .Values.praxis.ports.metrics | int }}
+          protocol: TCP
+  egress:
+    # Reach MaaS API key validation (same release namespace)
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 14 }}
+      ports:
+        - port: {{ .Values.maasApi.ports.http | int }}
+          protocol: TCP
+    # Reach PriceTag metering (same release namespace)
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 14 }}
+      ports:
+        - port: {{ .Values.metering.ports.http | int }}
+          protocol: TCP
+    # Reach configured upstream model providers on their exact configured ports.
+    # Omitting `to` (default when upstreamProviderCidrs is empty) follows standard Kubernetes
+    # NetworkPolicy semantics to allow any destination IP on those ports; set
+    # networkPolicy.upstreamProviderCidrs to restrict destinations to specific CIDRs.
+    {{- if gt (len $providerPorts) 0 }}
+    - {{- if .Values.networkPolicy.upstreamProviderCidrs }}
+      to:
+        {{- range .Values.networkPolicy.upstreamProviderCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      ports:
+        {{- range $providerPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "maas-api") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "praxis") | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "test") | nindent 14 }}
+        {{- with .Values.networkPolicy.extraIngressPeers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.maasApi.ports.http | int }}
+          protocol: TCP
+        {{- if ne .Values.maasApi.flavor "python" }}
+        - port: {{ .Values.maasApi.ports.metrics | int }}
+          protocol: TCP
+        {{- end }}
+  egress:
+    {{- if .Values.postgresql.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "postgresql") | nindent 14 }}
+      ports:
+        - port: {{ .Values.postgresql.port | int }}
+          protocol: TCP
+    {{- else }}
+    - to:
+        {{- range $extDbCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - port: {{ $extDbPort }}
+          protocol: TCP
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "metering") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "metering") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.ingressNamespaceLabels | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "enmaas.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+        {{- with .Values.networkPolicy.extraIngressPeers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.metering.ports.http | int }}
+          protocol: TCP
+        - port: {{ .Values.metering.ports.metrics | int }}
+          protocol: TCP
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 14 }}
+      ports:
+        - port: {{ .Values.maasApi.ports.http | int }}
+          protocol: TCP
+    {{- if .Values.postgresql.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "postgresql") | nindent 14 }}
+      ports:
+        - port: {{ .Values.postgresql.port | int }}
+          protocol: TCP
+    {{- else }}
+    - to:
+        {{- range $extDbCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - port: {{ $extDbPort }}
+          protocol: TCP
+    {{- end }}
+    {{- if .Values.metering.automountServiceAccountToken }}
+    # Kubernetes API access for ConfigMap discovery (only emitted when ServiceAccount token mounting is enabled;
+    # set networkPolicy.kubernetesApiCidrs to restrict destinations to your cluster API CIDR).
+    - {{- if .Values.networkPolicy.kubernetesApiCidrs }}
+      to:
+        {{- range .Values.networkPolicy.kubernetesApiCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      ports:
+        {{- range .Values.networkPolicy.kubernetesApiPorts }}
+        - port: {{ . | int }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+{{- if .Values.postgresql.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "postgresql") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "postgresql") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "postgresql") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 14 }}
+      ports:
+        - port: {{ .Values.postgresql.port | int }}
+          protocol: TCP
+  egress:
+    # Bundled PostgreSQL requires DNS-only egress.
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+        - port: 5353
+          protocol: UDP
+        - port: 5353
+          protocol: TCP
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "test") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "test") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "test") | nindent 6 }}
+  # Explicitly deny all ingress and allow only DNS + targeted health checks on egress.
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # Allow DNS resolution for service discovery during helm test
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+        - port: 5353
+          protocol: UDP
+        - port: 5353
+          protocol: TCP
+    # Test pod queries only the exact health ports of praxis, maas-api, and metering in .Release.Namespace.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "praxis") | nindent 14 }}
+      ports:
+        {{- if $hasOpenai }}
+        - port: {{ .Values.praxis.ports.openai | int }}
+          protocol: TCP
+        {{- end }}
+        {{- if $hasUnified }}
+        - port: {{ .Values.praxis.ports.unified | int }}
+          protocol: TCP
+        {{- end }}
+        - port: {{ .Values.praxis.ports.metrics | int }}
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 14 }}
+      ports:
+        - port: {{ .Values.maasApi.ports.http | int }}
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 14 }}
+      ports:
+        - port: {{ .Values.metering.ports.http | int }}
+          protocol: TCP
+{{- end }}

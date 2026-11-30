@@ -1,0 +1,25 @@
+# Example: Direct Anthropic provider (Messages API at /v1/messages)
+#
+# Create the provider secret first:
+#   kubectl -n enmaas create secret generic enmaas-provider-credentials \
+#     --from-literal=ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY"
+#
+# Install:
+#   helm upgrade --install enmaas ./charts/enmaas -n enmaas --create-namespace \
+#     -f examples/values-anthropic.yaml
+
+providers:
+  openai:
+    enabled: false
+
+  anthropic:
+    enabled: true
+    existingSecret: "enmaas-provider-credentials"
+    secretKey: "ANTHROPIC_API_KEY"
+    models:
+      - name: "claude-sonnet-4-6"
+        ownedBy: "anthropic"
+      - name: "claude-opus-4-6"
+        ownedBy: "anthropic"
+      - name: "claude-haiku-4-5"
+        ownedBy: "anthropic"

@@ -1,0 +1,31 @@
+# Example: OpenAI provider on OpenShift (bundled PostgreSQL)
+#
+# Create the provider secret first:
+#   kubectl -n enmaas create secret generic enmaas-provider-credentials \
+#     --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY"
+#
+# Install:
+#   helm upgrade --install enmaas ./charts/enmaas -n enmaas --create-namespace \
+#     -f examples/values-openai.yaml \
+#     --set routes.domain=apps.example.com
+
+providers:
+  openai:
+    enabled: true
+    existingSecret: "enmaas-provider-credentials"
+    secretKey: "OPENAI_API_KEY"
+    models:
+      - name: "gpt-5.4-mini"
+        ownedBy: "openai"
+      - name: "gpt-5.4"
+        ownedBy: "openai"
+      - name: "gpt-4o-mini"
+        ownedBy: "openai"
+      - name: "gpt-5.3-codex"
+        ownedBy: "openai"
+
+routes:
+  enabled: true
+  # Set to your cluster's wildcard apps domain (e.g. apps.rosa.example.com)
+  # to enable path-split Routes for OpenAI + Anthropic + Dashboard.
+  domain: ""

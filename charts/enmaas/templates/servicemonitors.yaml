@@ -1,0 +1,30 @@
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+{{- $monitors := list
+  (dict "component" "praxis"   "port" "metrics" "path" "/metrics")
+  (dict "component" "metering" "port" "metrics" "path" "/metrics")
+}}
+{{- if ne .Values.maasApi.flavor "python" }}
+  {{- $monitors = append $monitors (dict "component" "maas-api" "port" "metrics" "path" "/metrics") }}
+{{- end }}
+{{- range $svc := $monitors }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" $ "component" $svc.component) }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" $ "component" $svc.component) | nindent 4 }}
+    {{- with $.Values.monitoring.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" $ "component" $svc.component) | nindent 6 }}
+  endpoints:
+    - port: {{ $svc.port }}
+      path: {{ $svc.path }}
+      interval: {{ $.Values.monitoring.serviceMonitor.interval }}
+      scrapeTimeout: {{ $.Values.monitoring.serviceMonitor.scrapeTimeout }}
+{{- end }}
+{{- end }}

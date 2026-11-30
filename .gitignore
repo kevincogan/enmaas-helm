@@ -1,0 +1,19 @@
+# Helm packages and temporary artifacts
+*.tgz
+/dist/
+/.tmp/
+
+# Local values overrides that may reference private cluster details
+values.local.yaml
+*.local.yaml
+*.secret.yaml
+*-secret.yaml
+*.key
+*.pem
+.env
+.env.*
+
+# Editor / OS
+.DS_Store
+*.swp
+*~

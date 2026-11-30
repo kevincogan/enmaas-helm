@@ -1,0 +1,208 @@
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "metering") }}
+{{- $maasSvc := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+{{- $maasUrl := printf "http://%s:%d" $maasSvc (int .Values.maasApi.ports.http) }}
+{{- $praxisCm := include "enmaas.componentName" (dict "root" . "component" "praxis-config") }}
+{{- $meteringDbSecret := "" }}
+{{- $meteringDbKey := "" }}
+{{- if .Values.postgresql.enabled }}
+  {{- $meteringDbSecret = include "enmaas.dbSecretName" . }}
+  {{- $meteringDbKey = "METERING_DB_URL" }}
+{{- else }}
+  {{- $meteringDbSecret = required "externalDatabase.metering.existingSecret is required when postgresql.enabled=false" .Values.externalDatabase.metering.existingSecret }}
+  {{- $meteringDbKey = required "externalDatabase.metering.secretKey must be non-empty when postgresql.enabled=false" (default "METERING_DB_URL" .Values.externalDatabase.metering.secretKey) }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "metering") | nindent 4 }}
+spec:
+  replicas: {{ .Values.metering.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 8 }}
+      annotations:
+        checksum/praxis-config: {{ include (print $.Template.BasePath "/praxis-configmap.yaml") . | sha256sum }}
+        {{- with .Values.metering.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: {{ .Values.metering.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "enmaas.nodeSelector" (dict "root" . "componentNodeSelector" .Values.metering.nodeSelector) | nindent 6 }}
+      {{- include "enmaas.tolerations" (dict "root" . "componentTolerations" .Values.metering.tolerations) | nindent 6 }}
+      {{- if .Values.metering.affinity }}
+      affinity:
+        {{- toYaml .Values.metering.affinity | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "enmaas.podSecurityContext" (dict "root" . "component" "metering" "override" .Values.metering.podSecurityContext) | nindent 8 }}
+      containers:
+        - name: metering-service
+          image: {{ include "enmaas.image" .Values.metering.image | quote }}
+          imagePullPolicy: {{ .Values.metering.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.metering.ports.http }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.metering.ports.metrics }}
+              protocol: TCP
+          env:
+            # Verified EnMaaS-opps runtime contract: pricetag-metering reads its primary PostgreSQL
+            # DSN from DATABASE_URL (and optional read replica from READ_DATABASE_URL). The Secret
+            # key defaults to METERING_DB_URL so bundled PostgreSQL can share one Secret with maas-api.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $meteringDbSecret }}
+                  key: {{ $meteringDbKey }}
+            - name: HOME
+              value: "/tmp"
+            - name: TMPDIR
+              value: "/tmp"
+            {{- if and (not .Values.postgresql.enabled) .Values.externalDatabase.meteringRead.existingSecret }}
+            - name: READ_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.externalDatabase.meteringRead.existingSecret }}
+                  key: {{ default "READ_DATABASE_URL" .Values.externalDatabase.meteringRead.secretKey }}
+            {{- end }}
+            - name: METERING_MODE
+              value: {{ .Values.metering.mode | quote }}
+            - name: MODEL_ACCESS_ENFORCEMENT
+              value: {{ .Values.metering.modelAccessEnforcement | quote }}
+            - name: MODEL_CATALOG_FILE
+              value: "/etc/praxis-catalog/praxis.yaml"
+            - name: K8S_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: PIPELINE_CONFIGMAP
+              value: {{ $praxisCm | quote }}
+            - name: PIPELINE_CONFIGMAP_KEY
+              value: "praxis.yaml"
+            - name: ADMIN_USERS
+              value: {{ .Values.metering.adminUsers | quote }}
+            - name: SUPERADMIN_USERS
+              value: {{ .Values.metering.superAdminUsers | quote }}
+            - name: ALLOW_UNAUTHENTICATED_ADMIN
+              value: "false"
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "enmaas.sessionSecretName" . }}
+                  key: {{ .Values.secrets.session.secretKey }}
+            - name: M2M_AUTH_REQUIRED
+              value: "true"
+            - name: M2M_SHARED_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "enmaas.internalAuthSecretName" . }}
+                  key: {{ .Values.secrets.internalAuth.secretKey }}
+            - name: USER_MANAGEMENT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "enmaas.userManagementSecretName" . }}
+                  key: {{ .Values.secrets.userManagement.secretKey }}
+            {{- if .Values.metering.managementApi.enabled }}
+            - name: MANAGEMENT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "enmaas.managementApiSecretName" . }}
+                  key: {{ .Values.secrets.managementApi.secretKey }}
+            {{- end }}
+            - name: MAAS_API_URL
+              value: {{ $maasUrl | quote }}
+            - name: KEY_SERVICE_URL
+              value: {{ $maasUrl | quote }}
+            - name: KEY_SERVICE_USER_HEADER
+              value: "X-MaaS-Username"
+            - name: KEY_SERVICE_GROUPS_HEADER
+              value: "X-MaaS-Group"
+            # Both python (quay.io/redhat-et/enmaas-api) and go (maas-api) flavors serve
+            # /internal/v1/api-keys/validate on maasApi.ports.http.
+            - name: MAAS_VALIDATE_URL
+              value: {{ printf "%s/internal/v1/api-keys/validate" $maasUrl | quote }}
+            - name: PARTNER_USER_KEY_GROUP
+              value: {{ .Values.metering.partnerUserKeyGroup | quote }}
+            - name: MONTHLY_TOKEN_QUOTA
+              value: {{ .Values.metering.monthlyTokenQuota | quote }}
+            - name: WELCOME_GATEWAY_URL
+              value: {{ include "enmaas.welcomeGatewayUrl" . | quote }}
+            - name: WELCOME_DASHBOARD_URL
+              value: {{ include "enmaas.welcomeDashboardUrl" . | quote }}
+            - name: MONTH_SPEND_ENABLED
+              value: {{ .Values.metering.monthSpend.enabled | quote }}
+            - name: MONTH_SPEND_WRITE_ENABLED
+              value: {{ .Values.metering.monthSpend.writeEnabled | quote }}
+            - name: DASHBOARD_CACHE_ENABLED
+              value: {{ .Values.metering.dashboard.cacheEnabled | quote }}
+            - name: DASHBOARD_USE_ROLLUPS
+              value: {{ .Values.metering.dashboard.useRollups | quote }}
+            - name: DASHBOARD_CACHE_TTL_SECONDS
+              value: {{ .Values.metering.dashboard.cacheTtlSeconds | int | quote }}
+            - name: LIVE_ROLLUPS_ENABLED
+              value: {{ .Values.metering.dashboard.liveRollupsEnabled | quote }}
+            - name: DB_MAX_OPEN_CONNS
+              value: {{ .Values.metering.dbPool.maxOpenConns | int | quote }}
+            - name: DB_MAX_IDLE_CONNS
+              value: {{ .Values.metering.dbPool.maxIdleConns | int | quote }}
+            - name: DB_CONN_MAX_LIFETIME_SECONDS
+              value: {{ .Values.metering.dbPool.connMaxLifetimeSeconds | int | quote }}
+            {{- with .Values.metering.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.metering.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: model-catalog
+              mountPath: /etc/praxis-catalog
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: model-catalog
+          configMap:
+            name: {{ $praxisCm }}
+        - name: tmp
+          emptyDir: {}
+      terminationGracePeriodSeconds: 30

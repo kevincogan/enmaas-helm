@@ -1,0 +1,58 @@
+# Example: Multi-provider setup (OpenAI + Vertex AI + custom vLLM upstream)
+#
+# Create the provider secrets first:
+#   kubectl -n enmaas create secret generic enmaas-provider-credentials \
+#     --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY"
+#   kubectl -n enmaas create secret generic enmaas-vertex-sa-key \
+#     --from-file=sa-key.json=/path/to/gcp-sa-key.json
+#   kubectl -n enmaas create secret generic vllm-credentials \
+#     --from-literal=VLLM_API_KEY="$VLLM_API_KEY"
+
+providers:
+  openai:
+    enabled: true
+    existingSecret: "enmaas-provider-credentials"
+    secretKey: "OPENAI_API_KEY"
+    models:
+      - name: "gpt-5.4-mini"
+        ownedBy: "openai"
+      - name: "gpt-5.4"
+        ownedBy: "openai"
+
+  vertex:
+    enabled: true
+    project: "my-gcp-project"
+    location: "global"
+    existingSecret: "enmaas-vertex-sa-key"
+    secretKey: "sa-key.json"
+    openaiModels:
+      - name: "gemini-2.5-flash"
+        targetModel: "google/gemini-2.5-flash"
+        ownedBy: "vertex"
+    anthropicModels:
+      - name: "claude-sonnet-4-6"
+        targetModel: "vertex/claude-sonnet-4-6"
+        ownedBy: "vertex"
+
+  custom:
+    - name: "vllm-internal"
+      dialect: "openai"
+      host: "vllm.ai-models.svc.cluster.local"
+      port: 8000
+      tls:
+        enabled: false
+      auth:
+        type: "bearer"
+        existingSecret: "vllm-credentials"
+        secretKey: "VLLM_API_KEY"
+      models:
+        - name: "meta-llama/Llama-3.3-70B-Instruct"
+          ownedBy: "vllm"
+
+praxis:
+  # Required because vllm-internal resolves to a cluster-private IP
+  allowPrivateUpstreams: true
+
+routes:
+  enabled: true
+  domain: "apps.example.com"

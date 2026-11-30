@@ -1,0 +1,14 @@
+{{- if and .Values.maasApi.pdb.enabled (gt (int .Values.maasApi.replicaCount) 1) }}
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "maas-api") | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.maasApi.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 6 }}
+{{- end }}

@@ -1,0 +1,205 @@
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "praxis") }}
+{{- $configCm := include "enmaas.componentName" (dict "root" . "component" "praxis-config") }}
+{{- $openaiCm := include "enmaas.componentName" (dict "root" . "component" "praxis-routing-openai") }}
+{{- $unifiedCm := include "enmaas.componentName" (dict "root" . "component" "praxis-routing-unified") }}
+{{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
+{{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
+{{- $hasVertex := eq (include "enmaas.hasVertexModels" . | trim) "true" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
+spec:
+  replicas: {{ .Values.praxis.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "praxis") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "enmaas.selectorLabels" (dict "root" . "component" "praxis") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/praxis-configmap.yaml") . | sha256sum }}
+        checksum/routing: {{ include (print $.Template.BasePath "/praxis-routing-configmaps.yaml") . | sha256sum }}
+        {{- with .Values.praxis.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "enmaas.nodeSelector" (dict "root" . "componentNodeSelector" .Values.praxis.nodeSelector) | nindent 6 }}
+      {{- include "enmaas.tolerations" (dict "root" . "componentTolerations" .Values.praxis.tolerations) | nindent 6 }}
+      {{- if .Values.praxis.affinity }}
+      affinity:
+        {{- toYaml .Values.praxis.affinity | nindent 8 }}
+      {{- else if gt (int .Values.praxis.replicaCount) 1 }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    {{- include "enmaas.selectorLabels" (dict "root" . "component" "praxis") | nindent 20 }}
+                topologyKey: kubernetes.io/hostname
+      {{- end }}
+      securityContext:
+        {{- include "enmaas.podSecurityContext" (dict "root" . "component" "praxis" "override" .Values.praxis.podSecurityContext) | nindent 8 }}
+      containers:
+        - name: praxis
+          image: {{ include "enmaas.image" .Values.praxis.image | quote }}
+          imagePullPolicy: {{ .Values.praxis.image.pullPolicy }}
+          {{- if gt (int64 .Values.praxis.nofileLimit) 0 }}
+          # Raises soft NOFILE via /bin/sh (shipped in quay.io/redhat-et/praxis-ai).
+          # Set praxis.nofileLimit=0 when using a shell-less custom image.
+          command:
+            - /bin/sh
+            - -c
+            - {{ printf "ulimit -n %d && exec /usr/local/bin/praxis-ai -c /etc/praxis/praxis.yaml" (int64 .Values.praxis.nofileLimit) | quote }}
+          {{- else }}
+          command:
+            - /usr/local/bin/praxis-ai
+            - -c
+            - /etc/praxis/praxis.yaml
+          {{- end }}
+          ports:
+            {{- if $hasOpenai }}
+            - name: openai
+              containerPort: {{ .Values.praxis.ports.openai | int }}
+              protocol: TCP
+            {{- end }}
+            {{- if $hasUnified }}
+            - name: unified
+              containerPort: {{ .Values.praxis.ports.unified | int }}
+              protocol: TCP
+            {{- end }}
+            - name: metrics
+              containerPort: {{ .Values.praxis.ports.metrics | int }}
+              protocol: TCP
+          env:
+            {{- if .Values.providers.openai.enabled }}
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "providers.openai.existingSecret is required when providers.openai.enabled=true" .Values.providers.openai.existingSecret }}
+                  key: {{ required "providers.openai.secretKey is required when providers.openai.enabled=true" .Values.providers.openai.secretKey }}
+            {{- end }}
+            {{- if .Values.providers.anthropic.enabled }}
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "providers.anthropic.existingSecret is required when providers.anthropic.enabled=true" .Values.providers.anthropic.existingSecret }}
+                  key: {{ required "providers.anthropic.secretKey is required when providers.anthropic.enabled=true" .Values.providers.anthropic.secretKey }}
+            {{- end }}
+            {{- if $hasVertex }}
+            # Vertex SA Secret key is projected via volume items to /etc/vertex-sa/sa-key.json
+            # (matching gcp_adc credentials_file in praxis-configmap.yaml).
+            - name: GOOGLE_APPLICATION_CREDENTIALS
+              value: "/etc/vertex-sa/sa-key.json"
+            {{- end }}
+            {{- range $prov := (default (list) .Values.providers.custom) }}
+              {{- $authType := default "bearer" (dig "auth" "type" "bearer" $prov) }}
+              {{- if ne $authType "none" }}
+            - name: {{ include "enmaas.customProviderEnvVar" $prov }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required (printf "providers.custom[%s].auth.existingSecret is required" $prov.name) (dig "auth" "existingSecret" "" $prov) }}
+                  key: {{ required (printf "providers.custom[%s].auth.secretKey is required" $prov.name) (dig "auth" "secretKey" "" $prov) }}
+              {{- end }}
+            {{- end }}
+            {{- with .Values.praxis.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", {{ printf "sleep %d" (int .Values.praxis.preStopSleepSeconds) | quote }}]
+          readinessProbe:
+            httpGet:
+              path: /healthy
+              port: metrics
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthy
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.praxis.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: config
+              mountPath: /etc/praxis
+              readOnly: true
+            {{- if $hasOpenai }}
+            - name: routing-openai
+              mountPath: /etc/praxis/routing/openai
+              readOnly: true
+            {{- end }}
+            {{- if $hasUnified }}
+            - name: routing-unified
+              mountPath: /etc/praxis/routing/unified
+              readOnly: true
+            {{- end }}
+            # Consumed via external_metering.internal_auth_file: /etc/praxis-secrets/metering-token in praxis-configmap.yaml.
+            - name: metering-internal-auth
+              mountPath: /etc/praxis-secrets
+              readOnly: true
+            {{- if $hasVertex }}
+            - name: vertex-sa
+              mountPath: /etc/vertex-sa
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $configCm }}
+        {{- if $hasOpenai }}
+        - name: routing-openai
+          configMap:
+            name: {{ $openaiCm }}
+        {{- end }}
+        {{- if $hasUnified }}
+        - name: routing-unified
+          configMap:
+            name: {{ $unifiedCm }}
+        {{- end }}
+        - name: metering-internal-auth
+          secret:
+            secretName: {{ include "enmaas.internalAuthSecretName" . }}
+            items:
+              - key: {{ required "secrets.internalAuth.secretKey is required" .Values.secrets.internalAuth.secretKey }}
+                path: metering-token
+        {{- if $hasVertex }}
+        - name: vertex-sa
+          secret:
+            secretName: {{ required "providers.vertex.existingSecret is required" .Values.providers.vertex.existingSecret }}
+            items:
+              - key: {{ required "providers.vertex.secretKey is required" .Values.providers.vertex.secretKey }}
+                path: sa-key.json
+        {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.praxis.terminationGracePeriodSeconds }}

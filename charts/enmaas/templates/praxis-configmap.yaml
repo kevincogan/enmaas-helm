@@ -1,0 +1,458 @@
+{{- include "enmaas.validate" . -}}
+{{- $maasSvc := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+{{- $meteringSvc := include "enmaas.componentName" (dict "root" . "component" "metering") }}
+{{- $validateUrl := printf "http://%s:%d/internal/v1/api-keys/validate" $maasSvc (int .Values.maasApi.ports.http) }}
+{{- $meteringUrl := printf "http://%s:%d" $meteringSvc (int .Values.metering.ports.http) }}
+{{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
+{{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
+{{- $hasVertexOpenai := false }}
+{{- $hasVertexAnthropic := false }}
+{{- if .Values.providers.vertex.enabled }}
+  {{- $_ := required "providers.vertex.existingSecret is required when providers.vertex.enabled=true" .Values.providers.vertex.existingSecret }}
+  {{- $_ := required "providers.vertex.secretKey is required when providers.vertex.enabled=true" .Values.providers.vertex.secretKey }}
+  {{- if gt (len (default (list) .Values.providers.vertex.openaiModels)) 0 }}
+    {{- $hasVertexOpenai = true }}
+  {{- end }}
+  {{- if gt (len (default (list) .Values.providers.vertex.anthropicModels)) 0 }}
+    {{- $hasVertexAnthropic = true }}
+  {{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "praxis-config") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
+data:
+  praxis.yaml: |
+    admin:
+      # Serves /healthy and /metrics only (does not expose admin control APIs or require allow_public_admin)
+      metrics_address: "0.0.0.0:{{ .Values.praxis.ports.metrics | int }}"
+    shutdown_timeout_secs: {{ .Values.praxis.shutdownTimeoutSecs | int }}
+{{- if .Values.praxis.allowPrivateUpstreams }}
+
+    insecure_options:
+      allow_private_endpoints: true
+{{- end }}
+
+    listeners:
+{{- if $hasOpenai }}
+      - name: openai
+        address: "0.0.0.0:{{ .Values.praxis.ports.openai | int }}"
+        filter_chains:
+          - openai
+{{- end }}
+{{- if $hasUnified }}
+      - name: unified
+        address: "0.0.0.0:{{ .Values.praxis.ports.unified | int }}"
+        filter_chains:
+          - unified
+{{- end }}
+
+    filter_chains:
+{{- if $hasOpenai }}
+      - name: openai
+        filters:
+          - filter: static_response
+            status: 200
+            body: "OK"
+            conditions:
+              - when:
+                  path: /health
+                  methods: ["GET"]
+
+          - filter: api_key_auth
+            validate_url: {{ $validateUrl | quote }}
+            token_header: "authorization"
+            cache_ttl_seconds: {{ .Values.praxis.apiKeyAuth.cacheTtlSeconds | int }}
+            timeout_seconds: {{ .Values.praxis.apiKeyAuth.timeoutSeconds | int }}
+
+          - filter: reject_upgrade
+            protocols:
+              - websocket
+
+          - filter: model_catalog
+            format: openai
+            path: /v1/models
+            overlay_file: /etc/praxis/routing/openai/routing-overlay.json
+
+          - filter: identity_header_guard
+            prefix: "x-tenant-"
+
+          - filter: model_to_header
+            header: X-Model
+
+          # Strip any client-supplied x-praxis-ai-provider before intelligent_route sets the trusted value.
+          - filter: headers
+            request_remove:
+              - x-praxis-ai-provider
+
+          - filter: intelligent_route
+            overlay_file: /etc/praxis/routing/openai/routing-overlay.json
+            model_header: X-Model
+            body_authoritative: true
+            reload:
+              enabled: true
+              debounce_ms: 500
+{{- if $hasVertexOpenai }}
+          # Vertex OpenAI-compatible endpoint only implements /v1/chat/completions;
+          # reject unsupported OpenAI paths (e.g. /v1/responses, /v1/conversations) targeting vertex.
+          - filter: static_response
+            status: 400
+            body: '{"error":{"message":"Vertex OpenAI-compatible models only support /v1/chat/completions","type":"invalid_request_error"}}'
+            conditions:
+              - when:
+                  path: /v1/responses
+                  headers:
+                    x-praxis-ai-provider: vertex
+
+          - filter: static_response
+            status: 400
+            body: '{"error":{"message":"Vertex OpenAI-compatible models only support /v1/chat/completions","type":"invalid_request_error"}}'
+            conditions:
+              - when:
+                  path: /v1/conversations
+                  headers:
+                    x-praxis-ai-provider: vertex
+
+          - filter: path_rewrite
+            replace:
+              pattern: "^/v1/chat/completions$"
+              replacement: {{ printf "/v1beta1/projects/%s/locations/%s/endpoints/openapi/chat/completions" .Values.providers.vertex.project .Values.providers.vertex.location | quote }}
+            conditions:
+              - when:
+                  headers:
+                    x-praxis-ai-provider: vertex
+
+          - filter: gcp_adc
+            source: key_file
+            credentials_file: /etc/vertex-sa/sa-key.json
+            clusters: [vertex]
+{{- end }}
+          - filter: external_metering
+            metering_url: {{ $meteringUrl | quote }}
+            internal_auth_file: /etc/praxis-secrets/metering-token
+            allow_private_endpoint: true
+            timeout_seconds: {{ .Values.praxis.metering.timeoutSeconds | int }}
+            feature_key: {{ .Values.praxis.metering.featureKey | quote }}
+            source: {{ .Values.praxis.metering.source | quote }}
+            fail_open: {{ .Values.praxis.metering.failOpen }}
+            identity_header_prefix: "x-tenant-"
+            model_policy_check: {{ .Values.praxis.metering.modelPolicyCheck }}
+            model_policy_fail_open: {{ .Values.praxis.metering.modelPolicyFailOpen }}
+            default_model: "unknown"
+
+          - filter: stream_usage_inject
+          - filter: time_to_first_token
+          - filter: token_count
+            provider: openai
+            max_scratch_bytes: {{ .Values.praxis.tokenCountMaxScratchBytes | int64 }}
+
+          - filter: token_usage_headers
+{{- $openaiAuthClusters := list -}}
+{{- if .Values.providers.openai.enabled -}}
+  {{- $openaiAuthClusters = append $openaiAuthClusters (dict "name" "openai" "header" "Authorization" "env_var" "OPENAI_API_KEY" "header_prefix" "Bearer ") -}}
+{{- end -}}
+{{- range $prov := (default (list) .Values.providers.custom) -}}
+  {{- if eq (default "openai" $prov.dialect) "openai" -}}
+    {{- $authType := default "bearer" (dig "auth" "type" "bearer" $prov) -}}
+    {{- if eq $authType "bearer" -}}
+      {{- $openaiAuthClusters = append $openaiAuthClusters (dict "name" $prov.name "header" "Authorization" "env_var" (include "enmaas.customProviderEnvVar" $prov) "header_prefix" "Bearer ") -}}
+    {{- else if eq $authType "x-api-key" -}}
+      {{- $openaiAuthClusters = append $openaiAuthClusters (dict "name" $prov.name "header" "x-api-key" "env_var" (include "enmaas.customProviderEnvVar" $prov) "header_prefix" "") -}}
+    {{- else if ne $authType "none" -}}
+      {{- fail (printf "providers.custom[%s].auth.type must be 'bearer', 'x-api-key', or 'none', got %q." $prov.name $authType) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if gt (len $openaiAuthClusters) 0 }}
+          - filter: credential_injection
+            clusters:
+{{- range $openaiAuthClusters }}
+              - name: {{ .name | quote }}
+                header: {{ .header | quote }}
+                env_var: {{ .env_var | quote }}
+{{- if .header_prefix }}
+                header_prefix: {{ .header_prefix | quote }}
+{{- end }}
+                strip_client_credential: true
+{{- end }}
+{{- end }}
+          - filter: headers
+            request_remove:
+              - accept-encoding
+              - x-praxis-ai-provider
+
+{{- $openaiHostClusters := list -}}
+{{- if .Values.providers.openai.enabled -}}
+  {{- $openaiHostClusters = append $openaiHostClusters (dict "name" "openai" "value" (include "enmaas.hostHeader" .Values.providers.openai)) -}}
+{{- end -}}
+{{- if $hasVertexOpenai -}}
+  {{- $openaiHostClusters = append $openaiHostClusters (dict "name" "vertex" "value" (include "enmaas.hostHeader" .Values.providers.vertex)) -}}
+{{- end -}}
+{{- range $prov := (default (list) .Values.providers.custom) -}}
+  {{- if eq (default "openai" $prov.dialect) "openai" -}}
+    {{- $openaiHostClusters = append $openaiHostClusters (dict "name" $prov.name "value" (include "enmaas.hostHeader" $prov)) -}}
+  {{- end -}}
+{{- end -}}
+{{- if gt (len $openaiHostClusters) 0 }}
+          - filter: credential_injection
+            clusters:
+{{- range $openaiHostClusters }}
+              - name: {{ .name | quote }}
+                header: Host
+                value: {{ .value | quote }}
+{{- end }}
+{{- end }}
+
+          - filter: load_balancer
+            clusters:
+{{- if .Values.providers.openai.enabled }}
+              - name: openai
+{{- if dig "tls" "enabled" true .Values.providers.openai }}
+                tls:
+                  sni: {{ default .Values.providers.openai.host (dig "tls" "sni" "" .Values.providers.openai) | quote }}
+{{- end }}
+                idle_timeout_ms: {{ .Values.praxis.upstreamIdleTimeoutMs | int64 }}
+                endpoints:
+                  - {{ printf "%s:%d" .Values.providers.openai.host (int (default 443 .Values.providers.openai.port)) | quote }}
+{{- end }}
+{{- if $hasVertexOpenai }}
+              - name: vertex
+                tls:
+                  sni: {{ .Values.providers.vertex.host | quote }}
+                idle_timeout_ms: {{ .Values.praxis.upstreamIdleTimeoutMs | int64 }}
+                endpoints:
+                  - {{ printf "%s:%d" .Values.providers.vertex.host (int (default 443 .Values.providers.vertex.port)) | quote }}
+{{- end }}
+{{- range $prov := (default (list) .Values.providers.custom) }}
+  {{- if eq (default "openai" $prov.dialect) "openai" }}
+              - name: {{ $prov.name | quote }}
+{{- if dig "tls" "enabled" true $prov }}
+                tls:
+                  sni: {{ default $prov.host (dig "tls" "sni" "" $prov) | quote }}
+{{- end }}
+                idle_timeout_ms: {{ $.Values.praxis.upstreamIdleTimeoutMs | int64 }}
+                endpoints:
+                  - {{ printf "%s:%d" $prov.host (int (default 443 $prov.port)) | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}
+
+{{- if $hasUnified }}
+      # Unified listener is only rendered when at least one Anthropic-dialect provider
+      # (anthropic, vertex.anthropicModels, or custom dialect=anthropic) is enabled.
+      - name: unified
+        filters:
+          - filter: static_response
+            status: 200
+            body: "OK"
+            conditions:
+              - when:
+                  path: /health
+                  methods: ["GET"]
+
+{{- if $hasOpenai }}
+          # Both OpenAI and Anthropic SDKs share GET /v1/models on this listener.
+          # api_key_auth validates the INBOUND EnMaaS tenant key (never upstream provider secrets,
+          # which are injected outbound after routing).
+          # Restrict the OpenAI/Bearer auth & catalog branch strictly to GET /v1/models without
+          # anthropic-version: 2023-06-01. In Praxis, model_catalog is a terminal short-circuiting
+          # filter: matching GET /v1/models requests immediately return 200 JSON and exit the chain,
+          # so they never fall through to the Anthropic x-api-key filter below.
+          - filter: api_key_auth
+            validate_url: {{ $validateUrl | quote }}
+            token_header: "authorization"
+            cache_ttl_seconds: {{ .Values.praxis.apiKeyAuth.cacheTtlSeconds | int }}
+            timeout_seconds: {{ .Values.praxis.apiKeyAuth.timeoutSeconds | int }}
+            # Praxis condition schema requires each list entry to contain exactly one of `when`
+            # or `unless`, and evaluates all list entries with logical AND semantics.
+            conditions:
+              - when:
+                  path: /v1/models
+                  methods: ["GET"]
+              - unless:
+                  headers:
+                    anthropic-version: "2023-06-01"
+
+          - filter: model_catalog
+            format: openai
+            path: /v1/models
+            overlay_file: /etc/praxis/routing/openai/routing-overlay.json
+            # Praxis condition schema requires each list entry to contain exactly one of `when`
+            # or `unless`, and evaluates all list entries with logical AND semantics.
+            conditions:
+              - when:
+                  path: /v1/models
+                  methods: ["GET"]
+              - unless:
+                  headers:
+                    anthropic-version: "2023-06-01"
+{{- end }}
+
+          # OpenAI inference paths (/v1/chat/completions, /v1/responses, /v1/conversations) are
+          # routed exclusively to the separate `openai` listener above (never to `unified`).
+          # Every remaining request on `unified` (Anthropic GET /v1/models, POST /v1/messages, etc.)
+          # authenticates its INBOUND EnMaaS client key unconditionally via x-api-key. Upstream
+          # provider credentials (Anthropic x-api-key, Vertex GCP ADC, or custom bearer/header auth)
+          # are injected outbound later by the post-routing auth filters.
+          - filter: api_key_auth
+            validate_url: {{ $validateUrl | quote }}
+            token_header: "x-api-key"
+            cache_ttl_seconds: {{ .Values.praxis.apiKeyAuth.cacheTtlSeconds | int }}
+            timeout_seconds: {{ .Values.praxis.apiKeyAuth.timeoutSeconds | int }}
+
+          - filter: model_catalog
+            format: anthropic
+            path: /v1/models
+            overlay_file: /etc/praxis/routing/unified/routing-overlay.json
+
+          - filter: identity_header_guard
+            prefix: "x-tenant-"
+
+          - filter: model_to_header
+            header: X-Model
+
+          # Strip any client-supplied x-praxis-ai-provider before intelligent_route sets the trusted value.
+          - filter: headers
+            request_remove:
+              - x-praxis-ai-provider
+
+          - filter: intelligent_route
+            overlay_file: /etc/praxis/routing/unified/routing-overlay.json
+            model_header: X-Model
+            body_authoritative: true
+            reload:
+              enabled: true
+              debounce_ms: 500
+{{- if $hasVertexAnthropic }}
+          - filter: vertex
+            project: {{ .Values.providers.vertex.project | quote }}
+            location: {{ .Values.providers.vertex.location | quote }}
+{{- with .Values.providers.vertex.betaAllowlist }}
+            beta_allowlist:
+{{- range . }}
+              - {{ . | quote }}
+{{- end }}
+{{- end }}
+          - filter: gcp_adc
+            source: key_file
+            credentials_file: /etc/vertex-sa/sa-key.json
+            clusters: [vertex]
+{{- end }}
+          - filter: external_metering
+            metering_url: {{ $meteringUrl | quote }}
+            internal_auth_file: /etc/praxis-secrets/metering-token
+            allow_private_endpoint: true
+            timeout_seconds: {{ .Values.praxis.metering.timeoutSeconds | int }}
+            feature_key: {{ .Values.praxis.metering.featureKey | quote }}
+            source: {{ .Values.praxis.metering.source | quote }}
+            fail_open: {{ .Values.praxis.metering.failOpen }}
+            identity_header_prefix: "x-tenant-"
+            model_policy_check: {{ .Values.praxis.metering.modelPolicyCheck }}
+            model_policy_fail_open: {{ .Values.praxis.metering.modelPolicyFailOpen }}
+            default_model: "unknown"
+
+          - filter: time_to_first_token
+          - filter: token_count
+            provider: auto
+            max_scratch_bytes: {{ .Values.praxis.tokenCountMaxScratchBytes | int64 }}
+
+          - filter: token_usage_headers
+{{- $unifiedAuthClusters := list -}}
+{{- if .Values.providers.anthropic.enabled -}}
+  {{- $unifiedAuthClusters = append $unifiedAuthClusters (dict "name" "anthropic" "header" "x-api-key" "env_var" "ANTHROPIC_API_KEY" "header_prefix" "") -}}
+{{- end -}}
+{{- range $prov := (default (list) .Values.providers.custom) -}}
+  {{- if eq (default "openai" $prov.dialect) "anthropic" -}}
+    {{- $authType := default "bearer" (dig "auth" "type" "bearer" $prov) -}}
+    {{- if eq $authType "bearer" -}}
+      {{- $unifiedAuthClusters = append $unifiedAuthClusters (dict "name" $prov.name "header" "Authorization" "env_var" (include "enmaas.customProviderEnvVar" $prov) "header_prefix" "Bearer ") -}}
+    {{- else if eq $authType "x-api-key" -}}
+      {{- $unifiedAuthClusters = append $unifiedAuthClusters (dict "name" $prov.name "header" "x-api-key" "env_var" (include "enmaas.customProviderEnvVar" $prov) "header_prefix" "") -}}
+    {{- else if ne $authType "none" -}}
+      {{- fail (printf "providers.custom[%s].auth.type must be 'bearer', 'x-api-key', or 'none', got %q." $prov.name $authType) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if gt (len $unifiedAuthClusters) 0 }}
+          - filter: credential_injection
+            clusters:
+{{- range $unifiedAuthClusters }}
+              - name: {{ .name | quote }}
+                header: {{ .header | quote }}
+                env_var: {{ .env_var | quote }}
+{{- if .header_prefix }}
+                header_prefix: {{ .header_prefix | quote }}
+{{- end }}
+                strip_client_credential: true
+{{- end }}
+{{- end }}
+          - filter: headers
+            request_set:
+              - name: "anthropic-version"
+                value: "2023-06-01"
+            conditions:
+              - when:
+                  path: /v1/messages
+
+          - filter: headers
+            request_remove:
+              - accept-encoding
+              - x-praxis-ai-provider
+
+{{- $unifiedHostClusters := list -}}
+{{- if .Values.providers.anthropic.enabled -}}
+  {{- $unifiedHostClusters = append $unifiedHostClusters (dict "name" "anthropic" "value" (include "enmaas.hostHeader" .Values.providers.anthropic)) -}}
+{{- end -}}
+{{- if $hasVertexAnthropic -}}
+  {{- $unifiedHostClusters = append $unifiedHostClusters (dict "name" "vertex" "value" (include "enmaas.hostHeader" .Values.providers.vertex)) -}}
+{{- end -}}
+{{- range $prov := (default (list) .Values.providers.custom) -}}
+  {{- if eq (default "openai" $prov.dialect) "anthropic" -}}
+    {{- $unifiedHostClusters = append $unifiedHostClusters (dict "name" $prov.name "value" (include "enmaas.hostHeader" $prov)) -}}
+  {{- end -}}
+{{- end -}}
+{{- if gt (len $unifiedHostClusters) 0 }}
+          - filter: credential_injection
+            clusters:
+{{- range $unifiedHostClusters }}
+              - name: {{ .name | quote }}
+                header: Host
+                value: {{ .value | quote }}
+{{- end }}
+{{- end }}
+
+          - filter: load_balancer
+            clusters:
+{{- if .Values.providers.anthropic.enabled }}
+              - name: anthropic
+{{- if dig "tls" "enabled" true .Values.providers.anthropic }}
+                tls:
+                  sni: {{ default .Values.providers.anthropic.host (dig "tls" "sni" "" .Values.providers.anthropic) | quote }}
+{{- end }}
+                idle_timeout_ms: {{ .Values.praxis.upstreamIdleTimeoutMs | int64 }}
+                endpoints:
+                  - {{ printf "%s:%d" .Values.providers.anthropic.host (int (default 443 .Values.providers.anthropic.port)) | quote }}
+{{- end }}
+{{- if $hasVertexAnthropic }}
+              - name: vertex
+                tls:
+                  sni: {{ .Values.providers.vertex.host | quote }}
+                idle_timeout_ms: {{ .Values.praxis.upstreamIdleTimeoutMs | int64 }}
+                endpoints:
+                  - {{ printf "%s:%d" .Values.providers.vertex.host (int (default 443 .Values.providers.vertex.port)) | quote }}
+{{- end }}
+{{- range $prov := (default (list) .Values.providers.custom) }}
+  {{- if eq (default "openai" $prov.dialect) "anthropic" }}
+              - name: {{ $prov.name | quote }}
+{{- if dig "tls" "enabled" true $prov }}
+                tls:
+                  sni: {{ default $prov.host (dig "tls" "sni" "" $prov) | quote }}
+{{- end }}
+                idle_timeout_ms: {{ $.Values.praxis.upstreamIdleTimeoutMs | int64 }}
+                endpoints:
+                  - {{ printf "%s:%d" $prov.host (int (default 443 $prov.port)) | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,120 @@
+{{- if .Values.ingress.enabled }}
+{{- include "enmaas.validate" . -}}
+{{- $praxisSvc := include "enmaas.componentName" (dict "root" . "component" "praxis") }}
+{{- $meteringSvc := include "enmaas.componentName" (dict "root" . "component" "metering") }}
+{{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
+{{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
+# In praxis-configmap.yaml, the `unified` filter chain serves BOTH OpenAI (Authorization) and
+# Anthropic (x-api-key) GET /v1/models as well as GET /health, so /v1/models and /health route
+# to `unified` whenever unified providers are enabled, and `openai` for OpenAI-only deployments.
+{{- $sharedPort := ternary "unified" "openai" $hasUnified }}
+{{- $dashRoutes := include "enmaas.dashboardRoutesJson" . | fromJsonArray }}
+{{- if and .Values.ingress.gateway.enabled (or $hasOpenai $hasUnified) }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "gateway") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- end }}
+  {{- with .Values.ingress.gateway.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - {{- if .Values.ingress.gateway.host }}
+      host: {{ .Values.ingress.gateway.host | quote }}
+      {{- end }}
+      http:
+        paths:
+          {{- if $hasOpenai }}
+          - path: "/v1/chat/completions"
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $praxisSvc }}
+                port:
+                  name: openai
+          - path: "/v1/responses"
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $praxisSvc }}
+                port:
+                  name: openai
+          - path: "/v1/conversations"
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $praxisSvc }}
+                port:
+                  name: openai
+          {{- end }}
+          {{- if $hasUnified }}
+          - path: "/v1/messages"
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $praxisSvc }}
+                port:
+                  name: unified
+          {{- end }}
+          - path: "/v1/models"
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $praxisSvc }}
+                port:
+                  name: {{ $sharedPort }}
+          - path: "/health"
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $praxisSvc }}
+                port:
+                  name: {{ $sharedPort }}
+{{- end }}
+{{- if and .Values.ingress.dashboard.enabled (gt (len $dashRoutes) 0) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "dashboard") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "metering") | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- end }}
+  {{- with .Values.ingress.dashboard.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - {{- if .Values.ingress.dashboard.host }}
+      host: {{ .Values.ingress.dashboard.host | quote }}
+      {{- end }}
+      http:
+        paths:
+          {{- range $r := $dashRoutes }}
+          - path: {{ $r.path | quote }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $meteringSvc }}
+                port:
+                  name: http
+          {{- end }}
+{{- end }}
+{{- end }}

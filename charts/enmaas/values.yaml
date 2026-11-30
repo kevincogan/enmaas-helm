@@ -1,0 +1,475 @@
+# Default values for enmaas.
+#
+# IMPORTANT: Do NOT store provider API keys in values.yaml or Git.
+# Create a Kubernetes Secret in the target namespace before installing, e.g.:
+#
+#   kubectl create secret generic enmaas-provider-credentials \
+#     --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY"
+#
+# Then install the chart referencing that Secret name under `providers.<name>.existingSecret`.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# -- Platform securityContext mode:
+#    "openshift" (default): omit runAsUser/runAsGroup/fsGroup so OpenShift restricted-v2 SCC injects the namespace UID/GID range.
+#    "kubernetes": set verified numeric UID/GID/fsGroup per workload so kubelet runAsNonRoot works on EKS/GKE/AKS/kind
+#                  even for images with named or unset OCI USERs (praxis-ai: 100:101, hi/postgresql: 999:999, ubi-minimal: 65532).
+securityContextMode: "openshift"
+
+# -- When true (default), live `helm install`/`helm upgrade` into an existing namespace
+#    verifies via Kubernetes API lookup that all referenced `existingSecret` resources
+#    and keys exist before creating Pods. Set false for asynchronous secret operators (e.g. ESO).
+validateExistingSecrets: true
+
+# -- Optional imagePullSecrets attached to all workloads
+imagePullSecrets: []
+
+# -- Global scheduling defaults applied to workloads unless overridden per component
+nodeSelector: {}
+tolerations: []
+
+# -----------------------------------------------------------------------------
+# Model Providers (bring your own Kubernetes Secret for each enabled provider)
+# -----------------------------------------------------------------------------
+providers:
+  openai:
+    # -- Enable OpenAI upstream routing (/v1/chat/completions, /v1/responses, /v1/conversations)
+    enabled: true
+    # -- Name of a pre-created Kubernetes Secret holding the OpenAI API key
+    existingSecret: "enmaas-provider-credentials"
+    # -- Key inside existingSecret containing the OpenAI API key
+    secretKey: "OPENAI_API_KEY"
+    # -- Upstream hostname (override for proxies or private endpoints)
+    host: "api.openai.com"
+    port: 443
+    tls:
+      enabled: true
+      sni: "api.openai.com"
+    # -- Models exposed via this provider in /v1/models and routing overlay
+    models:
+      - name: "gpt-5.4-mini"
+        ownedBy: "openai"
+      - name: "gpt-5.4"
+        ownedBy: "openai"
+      - name: "gpt-4o-mini"
+        ownedBy: "openai"
+      - name: "gpt-5.3-codex"
+        ownedBy: "openai"
+
+  anthropic:
+    # -- Enable direct Anthropic upstream routing (/v1/messages)
+    enabled: false
+    # -- Name of a pre-created Kubernetes Secret holding the Anthropic API key
+    existingSecret: "enmaas-provider-credentials"
+    # -- Key inside existingSecret containing the Anthropic API key
+    secretKey: "ANTHROPIC_API_KEY"
+    host: "api.anthropic.com"
+    port: 443
+    tls:
+      enabled: true
+      sni: "api.anthropic.com"
+    models:
+      - name: "claude-sonnet-4-6"
+        ownedBy: "anthropic"
+      - name: "claude-opus-4-6"
+        ownedBy: "anthropic"
+      - name: "claude-haiku-4-5"
+        ownedBy: "anthropic"
+
+  vertex:
+    # -- Enable Google Cloud Vertex AI (Gemini via OpenAI-compat and/or Claude via Messages)
+    enabled: false
+    # -- GCP project ID (required when providers.vertex.enabled=true)
+    project: ""
+    location: "global"
+    # -- Name of a pre-created Kubernetes Secret holding the GCP service account JSON key
+    existingSecret: "enmaas-vertex-sa-key"
+    # -- Key inside existingSecret containing the JSON service account key
+    secretKey: "sa-key.json"
+    host: "aiplatform.googleapis.com"
+    port: 443
+    betaAllowlist:
+      - "interleaved-thinking-2025-05-14"
+      - "thinking-binding-controls-2026-08-01"
+      - "mid-conversation-output-config-2026-07-01"
+    # -- Gemini models served via Vertex's OpenAI-compatible chat endpoint
+    openaiModels: []
+    #   - name: "gemini-2.5-flash"
+    #     targetModel: "google/gemini-2.5-flash"
+    #     ownedBy: "vertex"
+    # -- Claude models served via Vertex Messages endpoint
+    anthropicModels: []
+    #   - name: "claude-sonnet-4-6"
+    #     targetModel: "vertex/claude-sonnet-4-6"
+    #     ownedBy: "vertex"
+
+  # -- Additional custom OpenAI-compatible or Anthropic-compatible upstreams (e.g. vLLM, LiteLLM, RITS)
+  # Example:
+  # custom:
+  #   - name: "vllm-internal"
+  #     dialect: "openai" # "openai" or "anthropic"
+  #     host: "vllm.ai-models.svc.cluster.local"
+  #     port: 8000
+  #     tls:
+  #       enabled: false
+  #     auth:
+  #       type: "bearer" # "bearer", "x-api-key", or "none"
+  #       existingSecret: "vllm-credentials"
+  #       secretKey: "VLLM_API_KEY"
+  #     models:
+  #       - name: "meta-llama/Llama-3.3-70B-Instruct"
+  #         ownedBy: "vllm"
+  custom: []
+
+# -----------------------------------------------------------------------------
+# Praxis AI Gateway (quay.io/redhat-et/praxis-ai)
+# -----------------------------------------------------------------------------
+praxis:
+  replicaCount: 2
+  image:
+    repository: quay.io/redhat-et/praxis-ai
+    tag: ""
+    digest: "sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc"
+    pullPolicy: IfNotPresent
+
+  # -- Soft nofile rlimit raised at startup via /bin/sh for high-concurrency SSE streams.
+  #    Set to 0 to execute /usr/local/bin/praxis-ai directly (required if overriding with a shell-less image).
+  nofileLimit: 65536
+  shutdownTimeoutSecs: 120
+  terminationGracePeriodSeconds: 150
+  preStopSleepSeconds: 15
+
+  ports:
+    openai: 8081
+    unified: 8084
+    metrics: 9901
+
+  apiKeyAuth:
+    # -- 0 enforces immediate key revocation; raise (e.g. 300) for very high QPS
+    cacheTtlSeconds: 0
+    timeoutSeconds: 5
+
+  metering:
+    timeoutSeconds: 5
+    featureKey: "inference-tokens"
+    source: "praxis-ai"
+    # -- Fail open when metering is unreachable so transient metering outages do not block inference.
+    #    Budgets and rate limits are still strictly enforced whenever metering is reachable.
+    #    Set false to fail closed if metering is unavailable.
+    failOpen: true
+    modelPolicyCheck: true
+    modelPolicyFailOpen: true
+
+  # -- 1 MiB SSE scratch buffer ensures large Responses API completion events are metered
+  tokenCountMaxScratchBytes: 1048576
+  upstreamIdleTimeoutMs: 45000
+  # -- Explicitly allow upstream endpoints on private/cluster IPs (required for in-cluster vLLM/LiteLLM custom providers)
+  allowPrivateUpstreams: false
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+  podSecurityContext: {}
+  podAnnotations: {}
+  extraEnv: []
+
+# -----------------------------------------------------------------------------
+# MaaS API Key Service (quay.io/redhat-et/enmaas-api)
+# -----------------------------------------------------------------------------
+maasApi:
+  replicaCount: 2
+  # -- "python" for quay.io/redhat-et/enmaas-api (default) or "go" for redhat-et/maas-api
+  flavor: python
+  image:
+    repository: quay.io/redhat-et/enmaas-api
+    tag: ""
+    digest: "sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82"
+    pullPolicy: IfNotPresent
+
+  tenant: "models-as-a-service"
+  adminUsers: "admin"
+  maxExpirationDays: 90
+  logLevel: "INFO"
+  automountServiceAccountToken: false
+
+  metrics:
+    # -- Enable Prometheus metrics port/annotations (supported by the Go flavor)
+    enabled: false
+
+  ports:
+    http: 8080
+    metrics: 9090
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+  podSecurityContext: {}
+  podAnnotations: {}
+  extraEnv: []
+
+# -----------------------------------------------------------------------------
+# PriceTag Metering Service & Dashboard
+# -----------------------------------------------------------------------------
+metering:
+  replicaCount: 1
+  image:
+    repository: quay.io/redhat-et/secure-single-server-pricetag-metering
+    tag: ""
+    digest: "sha256:dabb2f35f54c30c2c387b3bf298b66f3b84a4110ddf3a78a204c7d59c5de2f1a"
+    pullPolicy: IfNotPresent
+
+  mode: "all"
+  modelAccessEnforcement: "off"
+  monthlyTokenQuota: "10000000000"
+  partnerUserKeyGroup: "enmaas"
+  adminUsers: ""
+  superAdminUsers: "admin"
+
+  # -- Enable the /api/v1/management/* control-plane API (users, budgets, prices, policy, keys)
+  managementApi:
+    enabled: true
+
+  # -- Optional public URLs shown on the welcome/dashboard pages (auto-derived from routes/ingress when empty)
+  welcomeGatewayUrl: ""
+  welcomeDashboardUrl: ""
+
+  monthSpend:
+    enabled: true
+    writeEnabled: true
+
+  dashboard:
+    cacheEnabled: true
+    useRollups: true
+    cacheTtlSeconds: 60
+    liveRollupsEnabled: false
+
+  dbPool:
+    maxOpenConns: 50
+    maxIdleConns: 10
+    connMaxLifetimeSeconds: 14400
+
+  ports:
+    http: 8080
+    metrics: 9902
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+  pdb:
+    enabled: false
+    minAvailable: 1
+
+  rbac:
+    # -- Grant read-only access to the praxis ConfigMaps in the release namespace
+    create: true
+  # -- Mount ServiceAccount token (required when reading ConfigMaps via the Kubernetes API)
+  automountServiceAccountToken: true
+
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+  podSecurityContext: {}
+  podAnnotations: {}
+  extraEnv: []
+
+# -----------------------------------------------------------------------------
+# Internal Cluster Secrets (auto-generated on initial install, preserved via
+# cluster lookup on live `helm upgrade` with `helm.sh/resource-policy: keep`).
+# For offline/GitOps rendering (ArgoCD/Flux/helm template --is-upgrade), pre-create
+# these Secrets and set each `existingSecret` below.
+# -----------------------------------------------------------------------------
+secrets:
+  internalAuth:
+    # -- Existing Secret containing key `token` for praxis <-> metering M2M auth
+    existingSecret: ""
+    secretKey: "token"
+  userManagement:
+    # -- Existing Secret containing key `token` for /api/v1/users partner API
+    existingSecret: ""
+    secretKey: "token"
+  managementApi:
+    # -- Existing Secret containing key `token` for /api/v1/management/* API
+    existingSecret: ""
+    secretKey: "token"
+  session:
+    # -- Existing Secret containing key `SESSION_SECRET` for dashboard cookies
+    existingSecret: ""
+    secretKey: "SESSION_SECRET"
+
+# -----------------------------------------------------------------------------
+# Bundled PostgreSQL (Red Hat Hummingbird PostgreSQL 17 FIPS, restricted-v2 safe)
+# Set postgresql.enabled=false to use an external PostgreSQL / RDS / CNPG cluster.
+# -----------------------------------------------------------------------------
+postgresql:
+  enabled: true
+  image:
+    repository: registry.access.redhat.com/hi/postgresql
+    tag: ""
+    digest: "sha256:52e9435300b2fe89f8534e03e86d54179b86a1a4ca29a9c4bd426b000958a4b9"
+    pullPolicy: IfNotPresent
+
+  port: 5432
+  # -- PostgreSQL libpq sslmode for generated connection URLs (prefer, disable, require, verify-ca, verify-full)
+  sslMode: "prefer"
+  # -- Initial bootstrap database/role names (applied on first initdb of an empty PVC)
+  maasDatabase: "maas"
+  maasUsername: "maas"
+  meteringDatabase: "metering"
+  meteringUsername: "metering"
+
+  auth:
+    # -- Optional pre-created Secret containing POSTGRES_PASSWORD, MAAS_PASSWORD, METERING_PASSWORD,
+    #    MAAS_DB_URL, and METERING_DB_URL.
+    existingSecret: ""
+
+  persistence:
+    size: 10Gi
+    # -- Leave empty to use the cluster default StorageClass
+    storageClassName: ""
+    accessModes:
+      - ReadWriteOnce
+
+  # -- Optional extra podSecurityContext fields (e.g. fsGroup on non-OpenShift clusters).
+  #    Leave runAsUser unset on OpenShift so restricted-v2 assigns the namespace UID range.
+  podSecurityContext: {}
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+  nodeSelector: {}
+  tolerations: []
+
+# -----------------------------------------------------------------------------
+# External PostgreSQL (used only when postgresql.enabled=false)
+# -----------------------------------------------------------------------------
+externalDatabase:
+  maas:
+    existingSecret: ""
+    secretKey: "MAAS_DB_URL"
+  metering:
+    existingSecret: ""
+    secretKey: "METERING_DB_URL"
+  meteringRead:
+    # -- Optional read-replica Secret; when empty, READ_DATABASE_URL is omitted and metering uses DATABASE_URL
+    existingSecret: ""
+    secretKey: "READ_DATABASE_URL"
+
+# -----------------------------------------------------------------------------
+# OpenShift Routes (default exposure for OpenShift / ROSA / ARO)
+# -----------------------------------------------------------------------------
+routes:
+  enabled: true
+  # -- Optional shared OpenShift ingress domain (e.g. apps.rosa.example.com).
+  #    When set (or when gateway.host / dashboard.host are set), path-split Routes
+  #    are created for OpenAI + Anthropic listeners and public dashboard endpoints.
+  #    When left empty, OpenShift auto-generates hostnames for gateway & dashboard.
+  domain: ""
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  gateway:
+    # -- Create OpenShift Route(s) for the Praxis AI gateway
+    enabled: true
+    host: ""
+    timeout: "300s"
+    annotations: {}
+  dashboard:
+    # -- Create OpenShift Route(s) for the metering dashboard & APIs
+    enabled: true
+    host: ""
+    annotations: {}
+
+# -----------------------------------------------------------------------------
+# Standard Kubernetes Ingress (for EKS, GKE, AKS, vanilla K8s)
+# -----------------------------------------------------------------------------
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  gateway:
+    enabled: true
+    host: ""
+    tls: []
+  dashboard:
+    enabled: true
+    host: ""
+    tls: []
+
+# -----------------------------------------------------------------------------
+# NetworkPolicy (opt-in; customize ingressNamespaceLabels for your cluster CNI)
+# -----------------------------------------------------------------------------
+networkPolicy:
+  enabled: false
+  # -- Namespace labels identifying the ingress controller (OpenShift default shown)
+  ingressNamespaceLabels:
+    network.openshift.io/policy-group: ingress
+  # -- Optional extra NetworkPolicyPeer entries allowed to reach gateway/dashboard (e.g. monitoring)
+  extraIngressPeers: []
+  # -- Optional CIDR allowlist for upstream model providers (empty allows egress on enabled provider ports to any destination)
+  upstreamProviderCidrs: []
+  # -- Egress CIDRs for external Postgres (required when networkPolicy.enabled=true and postgresql.enabled=false)
+  externalDatabaseCidrs: []
+  # -- TCP port for external Postgres egress rules
+  externalDatabasePort: 5432
+  # -- Kubernetes API ports used by metering for ConfigMap discovery
+  kubernetesApiPorts:
+    - 443
+    - 6443
+  # -- Optional CIDR allowlist for the Kubernetes API server (empty allows cluster API IPs on kubernetesApiPorts)
+  kubernetesApiCidrs: []
+
+# -----------------------------------------------------------------------------
+# Prometheus Operator ServiceMonitors (opt-in; requires monitoring.coreos.com/v1 CRD)
+# -----------------------------------------------------------------------------
+monitoring:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+
+# -----------------------------------------------------------------------------
+# Helm Test Pod (runs via `helm test <release>`)
+# -----------------------------------------------------------------------------
+tests:
+  image:
+    # -- Must provide POSIX /bin/sh and curl (ubi9/ubi-minimal ships curl-minimal at /usr/bin/curl)
+    repository: registry.access.redhat.com/ubi9/ubi-minimal
+    tag: ""
+    digest: "sha256:6b3eee1cd23c2a045648e963546a733110a5d53f190bce03157eff172d633892"
+    pullPolicy: IfNotPresent

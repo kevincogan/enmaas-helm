@@ -1,0 +1,35 @@
+{{- if .Values.postgresql.enabled }}
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "postgresql") }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "postgresql") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: {{ .Values.postgresql.port }}
+      targetPort: postgres
+      protocol: TCP
+  selector:
+    {{- include "enmaas.selectorLabels" (dict "root" . "component" "postgresql") | nindent 4 }}
+---
+# Headless governing Service required by StatefulSet.spec.serviceName for stable pod DNS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-headless" $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "postgresql") | nindent 4 }}
+spec:
+  clusterIP: None
+  ports:
+    - name: postgres
+      port: {{ .Values.postgresql.port }}
+      targetPort: postgres
+      protocol: TCP
+  selector:
+    {{- include "enmaas.selectorLabels" (dict "root" . "component" "postgresql") | nindent 4 }}
+{{- end }}

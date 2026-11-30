@@ -1,0 +1,176 @@
+{{- if .Values.postgresql.enabled }}
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "postgresql") }}
+{{- $dbSecret := include "enmaas.dbSecretName" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "postgresql") | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "postgresql") | nindent 4 }}
+spec:
+  serviceName: {{ printf "%s-headless" $name }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "postgresql") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "enmaas.selectorLabels" (dict "root" . "component" "postgresql") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "enmaas.nodeSelector" (dict "root" . "componentNodeSelector" .Values.postgresql.nodeSelector) | nindent 6 }}
+      {{- include "enmaas.tolerations" (dict "root" . "componentTolerations" .Values.postgresql.tolerations) | nindent 6 }}
+      # In securityContextMode="openshift" (default), OpenShift restricted-v2 SCC injects
+      # numeric runAsUser and fsGroup from the namespace range. In securityContextMode="kubernetes",
+      # runAsUser/runAsGroup/fsGroup are set to 999 (matching the image's postgres UID/GID).
+      securityContext:
+        {{- include "enmaas.podSecurityContext" (dict "root" . "component" "postgresql" "override" .Values.postgresql.podSecurityContext) | nindent 8 }}
+      containers:
+        - name: postgresql
+          image: {{ include "enmaas.image" .Values.postgresql.image | quote }}
+          imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
+          args:
+            - -c
+            - {{ printf "port=%d" (int .Values.postgresql.port) | quote }}
+          ports:
+            - name: postgres
+              containerPort: {{ .Values.postgresql.port | int }}
+              protocol: TCP
+          env:
+            - name: POSTGRES_USER
+              value: "postgres"
+            - name: POSTGRES_DB
+              value: "postgres"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: POSTGRES_PASSWORD
+            - name: MAAS_USER
+              value: {{ .Values.postgresql.maasUsername | quote }}
+            - name: MAAS_DB
+              value: {{ .Values.postgresql.maasDatabase | quote }}
+            - name: MAAS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: MAAS_PASSWORD
+            - name: METERING_USER
+              value: {{ .Values.postgresql.meteringUsername | quote }}
+            - name: METERING_DB
+              value: {{ .Values.postgresql.meteringDatabase | quote }}
+            - name: METERING_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: METERING_PASSWORD
+            - name: PGDATA
+              value: "/var/lib/postgresql/data/pgdata"
+            - name: PGPORT
+              value: {{ .Values.postgresql.port | int | quote }}
+            - name: TZ
+              value: "UTC"
+          # Probe loopback TCP on the configured PGPORT so probes validate the same listener
+          # applications connect to, independent of Unix socket directory layout.
+          startupProbe:
+            exec:
+              command:
+                - pg_isready
+                - -h
+                - 127.0.0.1
+                - -p
+                - {{ .Values.postgresql.port | int | quote }}
+                - -U
+                - postgres
+                - -d
+                - postgres
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -h
+                - 127.0.0.1
+                - -p
+                - {{ .Values.postgresql.port | int | quote }}
+                - -U
+                - postgres
+                - -d
+                - postgres
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -h
+                - 127.0.0.1
+                - -p
+                - {{ .Values.postgresql.port | int | quote }}
+                - -U
+                - postgres
+                - -d
+                - postgres
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.postgresql.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: initdb
+          configMap:
+            name: {{ include "enmaas.componentName" (dict "root" . "component" "postgresql-init") }}
+            defaultMode: 0555
+  # Bundled PostgreSQL always uses persistent storage so pod restarts/drains never drop databases.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          {{- toYaml .Values.postgresql.persistence.accessModes | nindent 10 }}
+        {{- if .Values.postgresql.persistence.storageClassName }}
+        storageClassName: {{ .Values.postgresql.persistence.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgresql.persistence.size }}
+{{- end }}

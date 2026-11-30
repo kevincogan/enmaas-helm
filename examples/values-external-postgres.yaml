@@ -1,0 +1,60 @@
+# Example: External PostgreSQL (RDS / CloudNativePG / Crunchy) on vanilla Kubernetes
+#
+# Pre-create the database URL secrets and provider secret in the target namespace:
+#   kubectl -n enmaas create secret generic enmaas-provider-credentials \
+#     --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY"
+#   kubectl -n enmaas create secret generic enmaas-maas-db \
+#     --from-literal=MAAS_DB_URL="postgresql://maas:PASSWORD@pg.example.internal:5432/maas?sslmode=require"
+#   kubectl -n enmaas create secret generic enmaas-metering-db \
+#     --from-literal=METERING_DB_URL="postgresql://metering:PASSWORD@pg.example.internal:5432/metering?sslmode=require"
+
+securityContextMode: "kubernetes"
+
+postgresql:
+  enabled: false
+
+externalDatabase:
+  maas:
+    existingSecret: "enmaas-maas-db"
+    secretKey: "MAAS_DB_URL"
+  metering:
+    existingSecret: "enmaas-metering-db"
+    secretKey: "METERING_DB_URL"
+
+providers:
+  openai:
+    enabled: true
+    existingSecret: "enmaas-provider-credentials"
+    secretKey: "OPENAI_API_KEY"
+
+routes:
+  enabled: false
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+  gateway:
+    host: "ai-gateway.example.com"
+    tls:
+      - secretName: "ai-gateway-tls"
+        hosts:
+          - "ai-gateway.example.com"
+  dashboard:
+    host: "enmaas-dashboard.example.com"
+    tls:
+      - secretName: "enmaas-dashboard-tls"
+        hosts:
+          - "enmaas-dashboard.example.com"
+
+networkPolicy:
+  enabled: true
+  ingressNamespaceLabels:
+    # Clear the OpenShift default label from values.yaml so only the vanilla K8s ingress namespace matches.
+    network.openshift.io/policy-group: null
+    kubernetes.io/metadata.name: ingress-nginx
+  # Replace with the actual CIDR(s) covering every resolved PostgreSQL endpoint IP.
+  externalDatabaseCidrs:
+    - "10.0.0.0/16"

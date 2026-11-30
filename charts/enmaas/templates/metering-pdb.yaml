@@ -1,0 +1,14 @@
+{{- if and .Values.metering.pdb.enabled (gt (int .Values.metering.replicaCount) 1) }}
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "metering") }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "metering") | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.metering.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 6 }}
+{{- end }}

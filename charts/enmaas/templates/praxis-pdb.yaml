@@ -1,0 +1,14 @@
+{{- if and .Values.praxis.pdb.enabled (gt (int .Values.praxis.replicaCount) 1) }}
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "praxis") }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.praxis.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "praxis") | nindent 6 }}
+{{- end }}

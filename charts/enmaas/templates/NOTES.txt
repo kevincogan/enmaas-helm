@@ -1,0 +1,33 @@
+EnMaaS ({{ .Release.Name }}) has been deployed to namespace {{ .Release.Namespace }}.
+
+1. Provider credentials (required before inference pods become ready):
+{{- if .Values.providers.openai.enabled }}
+   - OpenAI Secret: {{ .Values.providers.openai.existingSecret }} (key: {{ .Values.providers.openai.secretKey }})
+     kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.providers.openai.existingSecret }} \
+       --from-literal={{ .Values.providers.openai.secretKey }}="$OPENAI_API_KEY"
+{{- end }}
+{{- if .Values.providers.anthropic.enabled }}
+   - Anthropic Secret: {{ .Values.providers.anthropic.existingSecret }} (key: {{ .Values.providers.anthropic.secretKey }})
+{{- end }}
+{{- if .Values.providers.vertex.enabled }}
+   - Vertex SA Secret: {{ .Values.providers.vertex.existingSecret }} (key: {{ .Values.providers.vertex.secretKey }})
+{{- end }}
+
+2. Verify deployment health:
+   helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+3. Access endpoints:
+{{- if .Values.routes.enabled }}
+   oc -n {{ .Release.Namespace }} get routes -l app.kubernetes.io/instance={{ .Release.Name }}
+{{- else if .Values.ingress.enabled }}
+   kubectl -n {{ .Release.Namespace }} get ingress -l app.kubernetes.io/instance={{ .Release.Name }}
+{{- else }}
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "enmaas.componentName" (dict "root" . "component" "praxis") }} 8081:{{ .Values.praxis.ports.openai }}
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "enmaas.componentName" (dict "root" . "component" "metering") }} 8080:{{ .Values.metering.ports.http }}
+{{- end }}
+
+4. Retrieve internal management / user-provisioning tokens:
+   USER_MGMT_TOKEN=$(kubectl -n {{ .Release.Namespace }} get secret {{ include "enmaas.userManagementSecretName" . }} -o jsonpath='{.data.{{ .Values.secrets.userManagement.secretKey }}}' | base64 -d)
+{{- if .Values.metering.managementApi.enabled }}
+   MGMT_TOKEN=$(kubectl -n {{ .Release.Namespace }} get secret {{ include "enmaas.managementApiSecretName" . }} -o jsonpath='{.data.{{ .Values.secrets.managementApi.secretKey }}}' | base64 -d)
+{{- end }}

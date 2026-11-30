@@ -1,0 +1,87 @@
+{{- include "enmaas.validate" . -}}
+{{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
+{{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
+{{- if .Values.providers.vertex.enabled }}
+  {{- $_ := required "providers.vertex.existingSecret is required when providers.vertex.enabled=true" .Values.providers.vertex.existingSecret }}
+  {{- $_ := required "providers.vertex.secretKey is required when providers.vertex.enabled=true" .Values.providers.vertex.secretKey }}
+{{- end }}
+
+{{- if $hasOpenai }}
+{{- $openaiCandidates := list -}}
+{{- if .Values.providers.openai.enabled -}}
+  {{- range (default (list) .Values.providers.openai.models) -}}
+    {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" "openai" "catalog" (default (list "openai") .catalog) "owned_by" (default "openai" .ownedBy) -}}
+    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+    {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
+    {{- $openaiCandidates = append $openaiCandidates $c -}}
+  {{- end -}}
+{{- end -}}
+{{- if .Values.providers.vertex.enabled -}}
+  {{- range (default (list) .Values.providers.vertex.openaiModels) -}}
+    {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" "vertex" "provider" "vertex" "catalog" (default (list "openai") .catalog) "owned_by" (default "vertex" .ownedBy) "paths" (default (list "/v1/chat/completions") .paths) -}}
+    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+    {{- $openaiCandidates = append $openaiCandidates $c -}}
+  {{- end -}}
+{{- end -}}
+{{- range $prov := (default (list) .Values.providers.custom) -}}
+  {{- if eq (default "openai" $prov.dialect) "openai" -}}
+    {{- range (default (list) $prov.models) -}}
+      {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" $prov.name "catalog" (default (list "openai") .catalog) "owned_by" (default $prov.name .ownedBy) -}}
+      {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+      {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
+      {{- $openaiCandidates = append $openaiCandidates $c -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $openaiOverlay := dict "local_site" "enmaas" "network" "enmaas" "selection_policy" (dict "mode" "deterministic") "candidates" $openaiCandidates -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "praxis-routing-openai") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
+data:
+  routing-overlay.json: |
+{{ $openaiOverlay | toPrettyJson | indent 4 }}
+{{- end }}
+
+{{- if $hasUnified }}
+{{- $unifiedCandidates := list -}}
+{{- if .Values.providers.anthropic.enabled -}}
+  {{- range (default (list) .Values.providers.anthropic.models) -}}
+    {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" "anthropic" "catalog" (default (list "anthropic") .catalog) "owned_by" (default "anthropic" .ownedBy) -}}
+    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+    {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
+    {{- $unifiedCandidates = append $unifiedCandidates $c -}}
+  {{- end -}}
+{{- end -}}
+{{- if .Values.providers.vertex.enabled -}}
+  {{- range (default (list) .Values.providers.vertex.anthropicModels) -}}
+    {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" "vertex" "provider" "vertex" "catalog" (default (list "anthropic") .catalog) "owned_by" (default "vertex" .ownedBy) -}}
+    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+    {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
+    {{- $unifiedCandidates = append $unifiedCandidates $c -}}
+  {{- end -}}
+{{- end -}}
+{{- range $prov := (default (list) .Values.providers.custom) -}}
+  {{- if eq (default "openai" $prov.dialect) "anthropic" -}}
+    {{- range (default (list) $prov.models) -}}
+      {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" $prov.name "catalog" (default (list "anthropic") .catalog) "owned_by" (default $prov.name .ownedBy) -}}
+      {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+      {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
+      {{- $unifiedCandidates = append $unifiedCandidates $c -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $unifiedOverlay := dict "local_site" "enmaas" "network" "enmaas" "selection_policy" (dict "mode" "deterministic") "candidates" $unifiedCandidates -}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "praxis-routing-unified") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
+data:
+  routing-overlay.json: |
+{{ $unifiedOverlay | toPrettyJson | indent 4 }}
+{{- end }}

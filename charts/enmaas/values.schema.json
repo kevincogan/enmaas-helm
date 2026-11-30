@@ -1,0 +1,321 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "EnMaaS Helm Chart Values",
+  "type": "object",
+  "additionalProperties": true,
+  "definitions": {
+    "tlsConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "sni": { "type": "string" }
+      }
+    },
+    "modelList": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "ownedBy": { "type": "string" },
+          "targetModel": { "type": "string" },
+          "catalog": { "type": "array", "items": { "type": "string" } },
+          "paths": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  },
+  "properties": {
+    "securityContextMode": {
+      "type": "string",
+      "enum": ["openshift", "kubernetes"]
+    },
+    "validateExistingSecrets": {
+      "type": "boolean"
+    },
+    "providers": {
+      "type": "object",
+      "properties": {
+        "openai": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 },
+            "host": { "type": "string" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "tls": { "$ref": "#/definitions/tlsConfig" },
+            "models": { "$ref": "#/definitions/modelList" }
+          }
+        },
+        "anthropic": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 },
+            "host": { "type": "string" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "tls": { "$ref": "#/definitions/tlsConfig" },
+            "models": { "$ref": "#/definitions/modelList" }
+          }
+        },
+        "vertex": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "project": { "type": "string" },
+            "location": { "type": "string" },
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 },
+            "host": { "type": "string" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "openaiModels": { "$ref": "#/definitions/modelList" },
+            "anthropicModels": { "$ref": "#/definitions/modelList" }
+          }
+        },
+        "custom": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "host", "models"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "dialect": { "type": "string", "enum": ["openai", "anthropic"] },
+              "host": { "type": "string", "minLength": 1 },
+              "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+              "tls": { "$ref": "#/definitions/tlsConfig" },
+              "models": { "$ref": "#/definitions/modelList" },
+              "auth": {
+                "type": "object",
+                "properties": {
+                  "type": { "type": "string", "enum": ["bearer", "x-api-key", "none"] },
+                  "existingSecret": { "type": "string" },
+                  "secretKey": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "praxis": {
+      "type": "object",
+      "properties": {
+        "replicaCount": { "type": "integer", "minimum": 0 },
+        "nofileLimit": { "type": "integer", "minimum": 0 },
+        "allowPrivateUpstreams": { "type": "boolean" },
+        "metering": {
+          "type": "object",
+          "properties": {
+            "failOpen": { "type": "boolean" },
+            "modelPolicyCheck": { "type": "boolean" },
+            "modelPolicyFailOpen": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "maasApi": {
+      "type": "object",
+      "properties": {
+        "replicaCount": { "type": "integer", "minimum": 0 },
+        "flavor": { "type": "string", "enum": ["python", "go"] },
+        "automountServiceAccountToken": { "type": "boolean" }
+      }
+    },
+    "metering": {
+      "type": "object",
+      "properties": {
+        "replicaCount": { "type": "integer", "minimum": 0 },
+        "mode": { "type": "string", "enum": ["all", "api", "rollup"] },
+        "modelAccessEnforcement": { "type": "string", "enum": ["off", "shadow", "enforce"] },
+        "automountServiceAccountToken": { "type": "boolean" }
+      }
+    },
+    "postgresql": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string" },
+            "digest": { "type": "string" },
+            "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+          }
+        },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "sslMode": { "type": "string", "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] },
+        "maasDatabase": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$" },
+        "maasUsername": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$" },
+        "meteringDatabase": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$" },
+        "meteringUsername": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$" },
+        "auth": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" }
+          }
+        },
+        "persistence": {
+          "type": "object",
+          "properties": {
+            "size": { "type": "string", "minLength": 1 },
+            "storageClassName": { "type": "string" },
+            "accessModes": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "podSecurityContext": { "type": "object" },
+        "resources": { "type": "object" },
+        "nodeSelector": { "type": "object" },
+        "tolerations": { "type": "array" }
+      }
+    },
+    "externalDatabase": {
+      "type": "object",
+      "properties": {
+        "maas": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 }
+          }
+        },
+        "metering": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 }
+          }
+        },
+        "meteringRead": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "routes": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "domain": { "type": "string" },
+        "tls": {
+          "type": "object",
+          "properties": {
+            "termination": { "type": "string", "enum": ["edge", "passthrough", "reencrypt"] },
+            "insecureEdgeTerminationPolicy": { "type": "string", "enum": ["None", "Allow", "Redirect"] }
+          }
+        },
+        "gateway": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "host": { "type": "string" }
+          }
+        },
+        "dashboard": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "host": { "type": "string" }
+          }
+        }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "gateway": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "host": { "type": "string" }
+          }
+        },
+        "dashboard": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "host": { "type": "string" }
+          }
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "externalDatabasePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "externalDatabaseCidrs": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "upstreamProviderCidrs": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "kubernetesApiPorts": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 65535 } },
+        "kubernetesApiCidrs": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "properties": {
+        "internalAuth": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 }
+          }
+        },
+        "userManagement": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 }
+          }
+        },
+        "managementApi": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 }
+          }
+        },
+        "session": {
+          "type": "object",
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "secretKey": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "monitoring": {
+      "type": "object",
+      "properties": {
+        "serviceMonitor": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "description": "Helm test hook configuration; tests.image must provide POSIX /bin/sh and curl.",
+      "properties": {
+        "image": {
+          "type": "object",
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string" },
+            "digest": { "type": "string" },
+            "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+          }
+        }
+      }
+    }
+  }
+}

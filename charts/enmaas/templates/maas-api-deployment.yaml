@@ -1,0 +1,195 @@
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+{{- $dbSecret := "" }}
+{{- $dbKey := "" }}
+{{- if .Values.postgresql.enabled }}
+  {{- $dbSecret = include "enmaas.dbSecretName" . }}
+  {{- $dbKey = "MAAS_DB_URL" }}
+{{- else }}
+  {{- $dbSecret = required "externalDatabase.maas.existingSecret is required when postgresql.enabled=false" .Values.externalDatabase.maas.existingSecret }}
+  {{- $dbKey = required "externalDatabase.maas.secretKey must be non-empty when postgresql.enabled=false" (default "MAAS_DB_URL" .Values.externalDatabase.maas.secretKey) }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "maas-api") | nindent 4 }}
+spec:
+  replicas: {{ .Values.maasApi.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 8 }}
+      {{- with .Values.maasApi.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: {{ .Values.maasApi.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "enmaas.nodeSelector" (dict "root" . "componentNodeSelector" .Values.maasApi.nodeSelector) | nindent 6 }}
+      {{- include "enmaas.tolerations" (dict "root" . "componentTolerations" .Values.maasApi.tolerations) | nindent 6 }}
+      {{- if .Values.maasApi.affinity }}
+      affinity:
+        {{- toYaml .Values.maasApi.affinity | nindent 8 }}
+      {{- else if gt (int .Values.maasApi.replicaCount) 1 }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 20 }}
+                topologyKey: kubernetes.io/hostname
+      {{- end }}
+      securityContext:
+        {{- include "enmaas.podSecurityContext" (dict "root" . "component" "maas-api" "override" .Values.maasApi.podSecurityContext) | nindent 8 }}
+      {{- if eq .Values.maasApi.flavor "python" }}
+      initContainers:
+        - name: maas-migrate
+          image: {{ include "enmaas.image" .Values.maasApi.image | quote }}
+          imagePullPolicy: {{ .Values.maasApi.image.pullPolicy }}
+          workingDir: /srv/enmaas-api
+          command: ["python", "-m", "app.migrate"]
+          env:
+            # Verified EnMaaS-opps runtime contract: both python enmaas-api (app.migrate & app.main)
+            # and go maas-api read their PostgreSQL DSN from DATABASE_URL; the bundled PostgreSQL
+            # Secret stores it under MAAS_DB_URL to coexist with METERING_DB_URL in one Secret.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $dbKey }}
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: HOME
+              value: "/tmp"
+            - name: XDG_CACHE_HOME
+              value: "/tmp/.cache"
+            - name: TMPDIR
+              value: "/tmp"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      {{- end }}
+      containers:
+        - name: maas-api
+          image: {{ include "enmaas.image" .Values.maasApi.image | quote }}
+          imagePullPolicy: {{ .Values.maasApi.image.pullPolicy }}
+          {{- if eq .Values.maasApi.flavor "python" }}
+          # Pinned quay.io/redhat-et/enmaas-api image entrypoint launches the FastAPI server from /srv/enmaas-api (matching EnMaaS-opps).
+          workingDir: /srv/enmaas-api
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.maasApi.ports.http | int }}
+              protocol: TCP
+            {{- if ne .Values.maasApi.flavor "python" }}
+            - name: metrics
+              containerPort: {{ .Values.maasApi.ports.metrics | int }}
+              protocol: TCP
+            {{- end }}
+          env:
+            # Verified EnMaaS-opps runtime contract: both python enmaas-api and go maas-api read
+            # DATABASE_URL and expose GET /health on maasApi.ports.http.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: {{ $dbKey }}
+            - name: HOME
+              value: "/tmp"
+            - name: XDG_CACHE_HOME
+              value: "/tmp/.cache"
+            - name: TMPDIR
+              value: "/tmp"
+            - name: LOG_LEVEL
+              value: {{ .Values.maasApi.logLevel | quote }}
+            {{- if eq .Values.maasApi.flavor "python" }}
+            - name: TENANT
+              value: {{ .Values.maasApi.tenant | quote }}
+            - name: PORT
+              value: {{ .Values.maasApi.ports.http | quote }}
+            - name: METRICS_ENABLED
+              value: "false"
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            {{- else }}
+            - name: MAAS_DEPLOYMENT_PROFILE
+              value: "enmaas"
+            - name: MAAS_SUBSCRIPTION_MODE
+              value: "standalone"
+            - name: MAAS_SUBSCRIPTION_NAMESPACE
+              value: {{ .Values.maasApi.tenant | quote }}
+            - name: MAAS_ADMIN_USERS
+              value: {{ .Values.maasApi.adminUsers | quote }}
+            - name: TENANT_NAME
+              value: {{ .Values.maasApi.tenant | quote }}
+            - name: ADDRESS
+              value: {{ printf "0.0.0.0:%d" (int .Values.maasApi.ports.http) | quote }}
+            - name: SECURE
+              value: "false"
+            - name: METRICS_PORT
+              value: {{ .Values.maasApi.ports.metrics | quote }}
+            - name: METRICS_SECURE
+              value: "false"
+            - name: API_KEY_MAX_EXPIRATION_DAYS
+              value: {{ .Values.maasApi.maxExpirationDays | quote }}
+            {{- end }}
+            {{- with .Values.maasApi.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.maasApi.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      terminationGracePeriodSeconds: 30

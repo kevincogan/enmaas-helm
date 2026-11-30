@@ -1,0 +1,34 @@
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "praxis") }}
+{{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
+{{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: {{ .Values.praxis.ports.metrics | int | quote }}
+spec:
+  type: ClusterIP
+  ports:
+    {{- if $hasOpenai }}
+    - name: openai
+      port: {{ .Values.praxis.ports.openai | int }}
+      targetPort: openai
+      protocol: TCP
+    {{- end }}
+    {{- if $hasUnified }}
+    - name: unified
+      port: {{ .Values.praxis.ports.unified | int }}
+      targetPort: unified
+      protocol: TCP
+    {{- end }}
+    # Targets Praxis admin.metrics_address (/healthy and /metrics only)
+    - name: metrics
+      port: {{ .Values.praxis.ports.metrics | int }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- include "enmaas.selectorLabels" (dict "root" . "component" "praxis") | nindent 4 }}

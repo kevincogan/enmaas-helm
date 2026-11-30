@@ -1,0 +1,70 @@
+{{- $testName := include "enmaas.componentName" (dict "root" . "component" "test-connection") }}
+{{- $praxisSvc := include "enmaas.componentName" (dict "root" . "component" "praxis") }}
+{{- $maasSvc := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+{{- $meteringSvc := include "enmaas.componentName" (dict "root" . "component" "metering") }}
+{{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
+{{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
+# Note: When networkPolicy.enabled=true, templates/networkpolicies.yaml creates a dedicated
+# component=test egress policy allowing this Pod to reach DNS plus praxis, maas-api, and metering.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $testName }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "test") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ $testName }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "test") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  serviceAccountName: {{ $testName }}
+  automountServiceAccountToken: false
+  activeDeadlineSeconds: 60
+  restartPolicy: Never
+  securityContext:
+    {{- include "enmaas.podSecurityContext" (dict "root" . "component" "test" "override" dict) | nindent 4 }}
+  containers:
+    - name: smoke-health
+      # Image contract: tests.image MUST provide POSIX /bin/sh and curl (default ubi9/ubi-minimal ships curl-minimal).
+      image: {{ include "enmaas.image" .Values.tests.image | quote }}
+      imagePullPolicy: {{ .Values.tests.image.pullPolicy }}
+      command:
+        - /bin/sh
+        - -ec
+        - |
+          command -v curl >/dev/null 2>&1 || { echo "ERROR: tests.image must provide curl" >&2; exit 1; }
+          {{- if $hasOpenai }}
+          curl -fsS --connect-timeout 5 --max-time 15 "http://{{ $praxisSvc }}:{{ .Values.praxis.ports.openai | int }}/health"
+          {{- end }}
+          {{- if $hasUnified }}
+          curl -fsS --connect-timeout 5 --max-time 15 "http://{{ $praxisSvc }}:{{ .Values.praxis.ports.unified | int }}/health"
+          {{- end }}
+          curl -fsS --connect-timeout 5 --max-time 15 "http://{{ $praxisSvc }}:{{ .Values.praxis.ports.metrics | int }}/healthy"
+          curl -fsS --connect-timeout 5 --max-time 15 "http://{{ $maasSvc }}:{{ .Values.maasApi.ports.http | int }}/health"
+          curl -fsS --connect-timeout 5 --max-time 15 "http://{{ $meteringSvc }}:{{ .Values.metering.ports.http | int }}/ready"
+          echo "All EnMaaS component health endpoints passed."
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
