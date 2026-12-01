@@ -161,6 +161,31 @@ praxis:
     modelPolicyCheck: true
     modelPolicyFailOpen: true
 
+  # -- Replace the external_metering filter with the enmaas_policy filter (verified against the
+  #    pinned praxis-ai digest). enmaas_policy performs metering AND weighted-token QoS
+  #    classification/enforcement in a single filter, matching the EnMaaS-opps QoS deployment.
+  #    Requires metering.qos.enabled=true on the metering side for full QoS classification.
+  enmaasPolicy:
+    enabled: false
+    # -- QoS enforcement mode: "off", "soft" (classify + header only), or "hard" (enforce limits)
+    qosEnforcement: "soft"
+    # -- "shadow" classifies without consuming credentials; "enforce" applies key-alias credentials
+    credentialMode: "shadow"
+    responseClassHeader: "x-enmaas-qos-class"
+    mainBurst: 0
+    mainRefillPerSecond: 0.0
+    premiumBurst: 0
+    premiumRefillPerSecond: 0.0
+    allowMissingModel: false
+    # -- Clusters subject to QoS classification and key-alias credentials (e.g. custom LiteLLM upstreams)
+    qosClusters: []
+    keyClusters: []
+    # -- Optional Secret mounted read-only for QoS key-alias credentials (keys named by
+    #    metering.qos.keyAlias*). Mounted at qosKeys.mountPath when existingSecret is set.
+    qosKeys:
+      existingSecret: ""
+      mountPath: "/etc/cb-litellm-qos"
+
   # -- 1 MiB SSE scratch buffer ensures large Responses API completion events are metered
   tokenCountMaxScratchBytes: 1048576
   upstreamIdleTimeoutMs: 45000
@@ -209,6 +234,12 @@ maasApi:
     # -- Enable Prometheus metrics port/annotations (supported by the Go flavor)
     enabled: false
 
+  clusterRole:
+    # -- Grant the maas-api ServiceAccount its ClusterRole (namespace/ServiceAccount provisioning,
+    #    tokenreviews/subjectaccessreviews, MaaS CRD reads, HTTPRoute reads). Required for the
+    #    subscription-driven standalone profile; cluster-scoped, hence opt-in.
+    enabled: false
+
   ports:
     http: 8080
     metrics: 9090
@@ -249,6 +280,48 @@ metering:
   partnerUserKeyGroup: "enmaas"
   adminUsers: ""
   superAdminUsers: "admin"
+
+  # -- Weighted-token QoS classification (pairs with praxis.enmaasPolicy on the gateway side).
+  #    Env contract mirrors the EnMaaS-opps metering-service deployment.
+  qos:
+    enabled: false
+    windowSeconds: 60
+    holdWindowSeconds: 300
+    premiumMaxTokens: 600000
+    rateLimitMinTokens: 2000000
+    holdMainTokens: 3000000
+    holdRateLimitTokens: 10000000
+    cacheReadWeight: 0.05
+    classCacheSeconds: 15
+    holdCacheSeconds: 60
+    # -- Comma-separated provider list subject to QoS classification
+    providers: "cb-glm"
+    exemptTagKey: "origin"
+    exemptTagValue: "loadtest"
+    keyAliasPremium: "premium"
+    keyAliasMain: "main"
+    keyAliasRateLimit: "ratelimit"
+
+  # -- Partner API auth (usage-report / model-policy / model-catalog endpoints).
+  #    When existingSecret is set, all seven keys are referenced from that Secret:
+  #    usage-report, model-policy, model-catalog, usage-report-air, usage-report-aibt,
+  #    model-policy-aibt, model-catalog-aibt
+  partnerApi:
+    existingSecret: ""
+
+  # -- Dedicated rollup maintenance worker (same image, METERING_MODE=rollup).
+  #    When enabled, consider setting metering.mode="api" so the API deployment sheds
+  #    rollup maintenance to this worker.
+  rollup:
+    enabled: false
+    refreshSeconds: 300
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
 
   # -- Enable the /api/v1/management/* control-plane API (users, budgets, prices, policy, keys)
   managementApi:
@@ -325,6 +398,15 @@ secrets:
     # -- Existing Secret containing key `SESSION_SECRET` for dashboard cookies
     existingSecret: ""
     secretKey: "SESSION_SECRET"
+
+# -----------------------------------------------------------------------------
+# MaaS CRDs (maas.opendatahub.io): MaaSModelRef, MaaSSubscription, MaaSAuthPolicy.
+# Cluster-scoped; opt-in. Required only for the subscription/CRD-driven mode
+# (see maasApi.clusterRole.enabled). Also grants the metering ServiceAccount
+# read access to maassubscriptions in the release namespace when enabled.
+# -----------------------------------------------------------------------------
+crds:
+  install: false
 
 # -----------------------------------------------------------------------------
 # Bundled PostgreSQL (Red Hat Hummingbird PostgreSQL 17 FIPS, restricted-v2 safe)
@@ -438,6 +520,11 @@ networkPolicy:
   # -- Namespace labels identifying the ingress controller (OpenShift default shown)
   ingressNamespaceLabels:
     network.openshift.io/policy-group: ingress
+  # -- Namespace labels identifying Prometheus/monitoring namespaces allowed to scrape metrics
+  #    ports (praxis 9901, metering/rollup 9902, maas-api metrics). Empty disables monitoring
+  #    ingress; OpenShift users monitoring the in-cluster Prometheus should set:
+  #    {kubernetes.io/metadata.name: openshift-monitoring}
+  monitoringNamespaceLabels: {}
   # -- Optional extra NetworkPolicyPeer entries allowed to reach gateway/dashboard (e.g. monitoring)
   extraIngressPeers: []
   # -- Optional CIDR allowlist for upstream model providers (empty allows egress on enabled provider ports to any destination)

@@ -121,6 +121,49 @@ Ready-to-use value overrides are provided in `examples/`:
 - `examples/values-anthropic.yaml` — Direct Anthropic Messages API (`/v1/messages`)
 - `examples/values-multi-provider.yaml` — OpenAI + Vertex AI (Gemini & Claude) + custom vLLM upstream
 - `examples/values-external-postgres.yaml` — External PostgreSQL + Kubernetes Ingress + NetworkPolicies
+- `examples/values-qos.yaml` — QoS (`enmaas_policy` + weighted-token classification), dedicated rollup worker, partner API secrets
+
+---
+
+## QoS, Rollup Worker, and MaaS CRDs (optional)
+
+The chart supports the advanced EnMaaS deployment profile when you need more than
+the default metering pipeline:
+
+- **`praxis.enmaasPolicy.enabled: true`** — swaps the gateway's `external_metering`
+  filter for `enmaas_policy`, which combines metering with weighted-token QoS
+  classification and enforcement (`qosEnforcement: off|soft|hard`,
+  `credentialMode: shadow|enforce`, main/premium token-bucket rates). Optional
+  `praxis.enmaasPolicy.qosKeys.existingSecret` mounts QoS key-alias credentials
+  (keys: `premium`, `main`, `ratelimit`) for routing to QoS-classified upstreams
+  via `qosClusters`/`keyClusters`.
+- **`metering.qos.enabled: true`** — enables weighted-token QoS classification in
+  the metering service (window/threshold/weight tuning under `metering.qos.*`;
+  defaults mirror the EnMaaS reference deployment).
+- **`metering.rollup.enabled: true`** — deploys a dedicated single-replica rollup
+  maintenance worker (same metering image, `METERING_MODE=rollup`). Pair it with
+  `metering.mode: "api"` so the API deployment sheds rollup maintenance to the worker.
+- **`metering.partnerApi.existingSecret`** — references a pre-existing Secret with
+  seven keys (`usage-report`, `model-policy`, `model-catalog`, plus `-air`/`-aibt`
+  variants) for partner API authentication. All seven keys are required.
+- **`crds.install: true`** — installs the MaaS CRDs (`maasmodelrefs`,
+  `maassubscriptions`, `maasauthpolicies` from `maas.opendatahub.io`) and grants the
+  metering ServiceAccount read access to `maassubscriptions`. Cluster-scoped, opt-in.
+- **`maasApi.clusterRole.enabled: true`** — grants the maas-api ServiceAccount its
+  ClusterRole (namespace/ServiceAccount provisioning, token/subject access reviews,
+  MaaS CRD and HTTPRoute reads) for the subscription-driven standalone profile.
+  Cluster-scoped, opt-in.
+- **`networkPolicy.monitoringNamespaceLabels`** — when `networkPolicy.enabled: true`
+  and this is non-empty, Prometheus/monitoring namespaces matching the labels may
+  scrape the metrics ports (praxis 9901, metering/rollup 9902, maas-api metrics).
+  On OpenShift with in-cluster Prometheus use
+  `{kubernetes.io/metadata.name: openshift-monitoring}`.
+
+A model-catalog ConfigMap (`<release>-model-catalog`) is always generated from the
+`providers` values and consumed by metering and the rollup worker via
+`MODEL_CATALOG_FILE`.
+
+See `examples/values-qos.yaml` for a complete working example.
 
 ---
 
@@ -147,6 +190,14 @@ Ready-to-use value overrides are provided in `examples/`:
 | `routes.domain` | `""` | Cluster ingress domain for path-split Routes (empty = auto-generated hosts) |
 | `ingress.enabled` | `false` | Create Kubernetes `Ingress` resources |
 | `networkPolicy.enabled` | `false` | Create default-deny + scoped allow `NetworkPolicy` resources |
+| `networkPolicy.monitoringNamespaceLabels` | `{}` | Namespace labels permitted to scrape metrics ports (empty disables monitoring ingress) |
+| `metering.mode` | `"all"` | `"all"`, `"api"` (API only — pair with the rollup worker), or `"rollup"` |
+| `metering.qos.enabled` | `false` | Enable weighted-token QoS classification in the metering service |
+| `metering.rollup.enabled` | `false` | Deploy the dedicated rollup maintenance worker |
+| `metering.partnerApi.existingSecret` | `""` | Pre-existing Secret (7 keys) for partner API auth |
+| `praxis.enmaasPolicy.enabled` | `false` | Use the `enmaas_policy` gateway filter (metering + QoS enforcement) |
+| `crds.install` | `false` | Install the MaaS CRDs (cluster-scoped) |
+| `maasApi.clusterRole.enabled` | `false` | Grant the maas-api ServiceAccount its ClusterRole (cluster-scoped) |
 | `monitoring.serviceMonitor.enabled` | `false` | Create Prometheus Operator `ServiceMonitor` resources |
 
 ## Development & Validation

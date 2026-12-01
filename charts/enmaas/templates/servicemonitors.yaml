@@ -6,6 +6,9 @@
 {{- if ne .Values.maasApi.flavor "python" }}
   {{- $monitors = append $monitors (dict "component" "maas-api" "port" "metrics" "path" "/metrics") }}
 {{- end }}
+{{- if .Values.metering.rollup.enabled }}
+  {{- $monitors = append $monitors (dict "component" "metering-rollup" "port" "metrics" "path" "/metrics") }}
+{{- end }}
 {{- range $svc := $monitors }}
 ---
 apiVersion: monitoring.coreos.com/v1

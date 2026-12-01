@@ -23,6 +23,12 @@ rules:
       - {{ $unifiedCm | quote }}
       {{- end }}
     verbs: ["get"]
+  {{- if .Values.crds.install }}
+  # Kubernetes-adapter subscription source (mirrors the EnMaaS-opps metering-service Role)
+  - apiGroups: ["maas.opendatahub.io"]
+    resources: ["maassubscriptions"]
+    verbs: ["get", "list", "watch"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -37,5 +43,59 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if .Values.maasApi.clusterRole.enabled }}
+{{- $maasSa := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+---
+# Cluster-scoped permissions for the maas-api ServiceAccount (mirrors the EnMaaS-opps
+# pricetag-maas-api ClusterRole): namespace/ServiceAccount provisioning for the
+# subscription-driven standalone profile, token/subject access reviews, MaaS CRD reads,
+# and Gateway API HTTPRoute reads. Opt-in because it is cluster-scoped.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "maas-api") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    verbs: ["create"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["subjectaccessreviews"]
+    verbs: ["create"]
+  - apiGroups: ["maas.opendatahub.io"]
+    resources: ["maasauthpolicies", "maasmodelrefs", "maassubscriptions"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "endpoints"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "maas-api") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $maasSa }}
     namespace: {{ .Release.Namespace }}
 {{- end }}

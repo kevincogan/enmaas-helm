@@ -27,10 +27,14 @@ jobs:
         # bundled-postgres:  default chart + bundled PostgreSQL StatefulSet + NetworkPolicies
         # anthropic-only:    unified listener path (examples/values-anthropic.yaml)
         # external-postgres: postgresql.enabled=false against an in-cluster PostgreSQL
+        # qos-rollup:        enmaas_policy QoS filter + metering QoS env + dedicated
+        #                    rollup worker + MaaS CRDs + maas-api ClusterRole + partner
+        #                    API secret + monitoring-scrape NetworkPolicy rules
         scenario:
           - bundled-postgres
           - anthropic-only
           - external-postgres
+          - qos-rollup
     steps:
       - name: Check out repository
         # actions/checkout v4.2.2
@@ -257,6 +261,45 @@ jobs:
             --set maasApi.replicaCount=1 \
             --set "networkPolicy.externalDatabaseCidrs={${POD_CIDR}}" \
             --wait --timeout "${HELM_TIMEOUT}"
+
+      - name: Install chart (qos-rollup)
+        if: matrix.scenario == 'qos-rollup'
+        run: |
+          set -euo pipefail
+          kubectl create namespace "${NAMESPACE}"
+          kubectl -n "${NAMESPACE}" create secret generic enmaas-provider-credentials \
+            --from-literal=OPENAI_API_KEY=ci-dummy-key
+          # Partner API secret: all seven keys (values are dummies; never called in CI)
+          kubectl -n "${NAMESPACE}" create secret generic enmaas-partner-api \
+            --from-literal=usage-report=ci-dummy --from-literal=model-policy=ci-dummy \
+            --from-literal=model-catalog=ci-dummy --from-literal=usage-report-air=ci-dummy \
+            --from-literal=usage-report-aibt=ci-dummy --from-literal=model-policy-aibt=ci-dummy \
+            --from-literal=model-catalog-aibt=ci-dummy
+
+          helm upgrade --install enmaas ./charts/enmaas -n "${NAMESPACE}" \
+            -f examples/values-qos.yaml \
+            --set routes.enabled=false \
+            --set securityContextMode=kubernetes \
+            --set praxis.replicaCount=1 \
+            --set maasApi.replicaCount=1 \
+            --set crds.install=true \
+            --set maasApi.clusterRole.enabled=true \
+            --set metering.partnerApi.existingSecret=enmaas-partner-api \
+            --set networkPolicy.enabled=true \
+            --set 'networkPolicy.monitoringNamespaceLabels.kubernetes\.io/metadata\.name=enmaas' \
+            --set postgresql.persistence.size=2Gi \
+            --wait --timeout "${HELM_TIMEOUT}"
+
+          # Structural assertions for the QoS/rollup scenario
+          test "$(kubectl get crd maassubscriptions.maas.opendatahub.io -o name)" = \
+            "customresourcedefinition.apiextensions.k8s.io/maassubscriptions.maas.opendatahub.io"
+          kubectl get clusterrole enmaas-maas-api >/dev/null
+          test "$(kubectl -n "${NAMESPACE}" get deploy enmaas-metering-rollup \
+            -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="METERING_MODE")].value}')" = "rollup"
+          test "$(kubectl -n "${NAMESPACE}" get deploy enmaas-metering \
+            -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="QOS_ENABLED")].value}')" = "true"
+          kubectl -n "${NAMESPACE}" get configmap enmaas-model-catalog >/dev/null
+          echo "PASS: qos-rollup structural assertions"
 
       - name: Run helm test
         run: helm test enmaas -n "${NAMESPACE}" --logs

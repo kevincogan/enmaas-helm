@@ -310,6 +310,26 @@ Validate provider, secret, network policy, and database configuration early with
     {{- include "enmaas.assertExistingSecret" (dict "root" . "field" "secrets.managementApi" "name" .Values.secrets.managementApi.existingSecret "keys" (list .Values.secrets.managementApi.secretKey)) -}}
   {{- end -}}
 {{- end -}}
+{{- if and .Values.praxis.enmaasPolicy.enabled .Values.praxis.enmaasPolicy.qosKeys.existingSecret -}}
+  {{- include "enmaas.assertExistingSecret" (dict "root" . "field" "praxis.enmaasPolicy.qosKeys" "name" .Values.praxis.enmaasPolicy.qosKeys.existingSecret "keys" (list .Values.metering.qos.keyAliasPremium .Values.metering.qos.keyAliasMain .Values.metering.qos.keyAliasRateLimit)) -}}
+{{- end -}}
+{{- if .Values.metering.partnerApi.existingSecret -}}
+  {{- include "enmaas.assertExistingSecret" (dict "root" . "field" "metering.partnerApi" "name" .Values.metering.partnerApi.existingSecret "keys" (list "usage-report" "model-policy" "model-catalog" "usage-report-air" "usage-report-aibt" "model-policy-aibt" "model-catalog-aibt")) -}}
+{{- end -}}
+{{- if .Values.praxis.enmaasPolicy.enabled -}}
+  {{- $allowedQosEnforcement := list "off" "soft" "hard" -}}
+  {{- if not (has .Values.praxis.enmaasPolicy.qosEnforcement $allowedQosEnforcement) -}}
+    {{- fail (printf "praxis.enmaasPolicy.qosEnforcement (%q) must be one of: %s." .Values.praxis.enmaasPolicy.qosEnforcement (join ", " $allowedQosEnforcement)) -}}
+  {{- end -}}
+  {{- $allowedCredentialModes := list "shadow" "enforce" -}}
+  {{- if not (has .Values.praxis.enmaasPolicy.credentialMode $allowedCredentialModes) -}}
+    {{- fail (printf "praxis.enmaasPolicy.credentialMode (%q) must be one of: %s." .Values.praxis.enmaasPolicy.credentialMode (join ", " $allowedCredentialModes)) -}}
+  {{- end -}}
+{{- end -}}
+{{- $allowedMeteringModes := list "all" "api" "rollup" -}}
+{{- if not (has .Values.metering.mode $allowedMeteringModes) -}}
+  {{- fail (printf "metering.mode (%q) must be one of: %s." .Values.metering.mode (join ", " $allowedMeteringModes)) -}}
+{{- end -}}
 {{- if .Values.postgresql.enabled -}}
   {{- $pgIdentRe := "^[a-zA-Z_][a-zA-Z0-9_]*$" -}}
   {{- range $field, $val := dict "maasUsername" .Values.postgresql.maasUsername "maasDatabase" .Values.postgresql.maasDatabase "meteringUsername" .Values.postgresql.meteringUsername "meteringDatabase" .Values.postgresql.meteringDatabase -}}

@@ -1,0 +1,81 @@
+# Example: QoS (weighted-token quality of service), dedicated rollup worker,
+# partner APIs, and monitoring NetworkPolicy admission.
+#
+# Create the provider secret first:
+#   kubectl -n enmaas create secret generic enmaas-provider-credentials \
+#     --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY"
+#
+# Optional QoS key-alias credentials (consumed by enmaas_policy key_clusters when
+# routing to QoS-classified custom upstreams):
+#   kubectl -n enmaas create secret generic enmaas-qos-keys \
+#     --from-literal=premium="$PREMIUM_KEY" \
+#     --from-literal=main="$MAIN_KEY" \
+#     --from-literal=ratelimit="$RATELIMIT_KEY"
+#
+# Optional partner API auth (all seven keys required when set):
+#   kubectl -n enmaas create secret generic enmaas-partner-api \
+#     --from-literal=usage-report=... --from-literal=model-policy=... \
+#     --from-literal=model-catalog=... --from-literal=usage-report-air=... \
+#     --from-literal=usage-report-aibt=... --from-literal=model-policy-aibt=... \
+#     --from-literal=model-catalog-aibt=...
+#
+# Install:
+#   helm upgrade --install enmaas ./charts/enmaas -n enmaas --create-namespace \
+#     -f examples/values-qos.yaml
+
+securityContextMode: "kubernetes"
+
+praxis:
+  replicaCount: 1
+  enmaasPolicy:
+    enabled: true
+    qosEnforcement: "soft"
+    credentialMode: "shadow"
+    # qosClusters: ["my-litellm"]
+    # keyClusters: ["my-litellm"]
+    # qosKeys:
+    #   existingSecret: "enmaas-qos-keys"
+
+metering:
+  replicaCount: 1
+  mode: "api"          # shed rollup maintenance to the dedicated worker
+  qos:
+    enabled: true
+    # providers: "my-litellm"
+  rollup:
+    enabled: true
+    refreshSeconds: 300
+  partnerApi:
+    existingSecret: "enmaas-partner-api"
+
+providers:
+  openai:
+    enabled: true
+    existingSecret: "enmaas-provider-credentials"
+    secretKey: "OPENAI_API_KEY"
+    models:
+      - name: "gpt-5.4-mini"
+        ownedBy: "openai"
+      - name: "gpt-4o-mini"
+        ownedBy: "openai"
+
+routes:
+  enabled: false
+
+ingress:
+  enabled: false
+
+networkPolicy:
+  enabled: true
+  # Metrics scraping (praxis 9901, metering/rollup 9902) is default-deny until
+  # monitoringNamespaceLabels is set. On OpenShift with the in-cluster Prometheus:
+  # monitoringNamespaceLabels:
+  #   kubernetes.io/metadata.name: openshift-monitoring
+
+monitoring:
+  serviceMonitor:
+    enabled: false
+
+postgresql:
+  persistence:
+    size: 2Gi

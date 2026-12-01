@@ -19,6 +19,8 @@
   {{- $p := int (default 443 .Values.providers.openai.port) }}
   {{- if not (has $p $providerPorts) }}{{- $providerPorts = append $providerPorts $p }}{{- end }}
 {{- end }}
+{{- $monLabels := default dict .Values.networkPolicy.monitoringNamespaceLabels }}
+{{- $hasMonitoring := gt (len $monLabels) 0 }}
 {{- if .Values.providers.anthropic.enabled }}
   {{- $p := int (default 443 .Values.providers.anthropic.port) }}
   {{- if not (has $p $providerPorts) }}{{- $providerPorts = append $providerPorts $p }}{{- end }}
@@ -95,6 +97,16 @@ spec:
         {{- end }}
         - port: {{ .Values.praxis.ports.metrics | int }}
           protocol: TCP
+    {{- if $hasMonitoring }}
+    # Prometheus/monitoring namespaces may scrape the praxis metrics port
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $monLabels | nindent 14 }}
+      ports:
+        - port: {{ .Values.praxis.ports.metrics | int }}
+          protocol: TCP
+    {{- end }}
   egress:
     # Reach MaaS API key validation (same release namespace)
     - to:
@@ -165,6 +177,16 @@ spec:
         - port: {{ .Values.maasApi.ports.metrics | int }}
           protocol: TCP
         {{- end }}
+    {{- if and $hasMonitoring (ne .Values.maasApi.flavor "python") }}
+    # Prometheus/monitoring namespaces may scrape the maas-api metrics port
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $monLabels | nindent 14 }}
+      ports:
+        - port: {{ .Values.maasApi.ports.metrics | int }}
+          protocol: TCP
+    {{- end }}
   egress:
     {{- if .Values.postgresql.enabled }}
     - to:
@@ -215,6 +237,16 @@ spec:
           protocol: TCP
         - port: {{ .Values.metering.ports.metrics | int }}
           protocol: TCP
+    {{- if $hasMonitoring }}
+    # Prometheus/monitoring namespaces may scrape the metering metrics port
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $monLabels | nindent 14 }}
+      ports:
+        - port: {{ .Values.metering.ports.metrics | int }}
+          protocol: TCP
+    {{- end }}
   egress:
     - to:
         - podSelector:
@@ -257,6 +289,62 @@ spec:
           protocol: TCP
         {{- end }}
     {{- end }}
+{{- if .Values.metering.rollup.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "enmaas.componentName" (dict "root" . "component" "metering-rollup") }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "metering-rollup") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering-rollup") | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    {{- if $hasMonitoring }}
+    # Prometheus/monitoring namespaces may scrape the rollup metrics port
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $monLabels | nindent 14 }}
+      ports:
+        - port: {{ .Values.metering.ports.metrics | int }}
+          protocol: TCP
+    {{- end }}
+  egress:
+    # DNS resolution (same port set as the default/postgres policies)
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+        - port: 5353
+          protocol: UDP
+        - port: 5353
+          protocol: TCP
+    {{- if .Values.postgresql.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "postgresql") | nindent 14 }}
+      ports:
+        - port: {{ .Values.postgresql.port | int }}
+          protocol: TCP
+    {{- else }}
+    - to:
+        {{- range $extDbCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - port: {{ $extDbPort }}
+          protocol: TCP
+    {{- end }}
+{{- end }}
 {{- if .Values.postgresql.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -280,6 +368,11 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 14 }}
+        {{- if .Values.metering.rollup.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering-rollup") | nindent 14 }}
+        {{- end }}
       ports:
         - port: {{ .Values.postgresql.port | int }}
           protocol: TCP

@@ -129,6 +129,38 @@ data:
             credentials_file: /etc/vertex-sa/sa-key.json
             clusters: [vertex]
 {{- end }}
+{{- if .Values.praxis.enmaasPolicy.enabled }}
+          # enmaas_policy combines metering with weighted-token QoS classification/enforcement
+          # (verified against the pinned praxis-ai digest). Replaces external_metering.
+          - filter: enmaas_policy
+            allow_private_endpoint: true
+            timeout_seconds: {{ .Values.praxis.metering.timeoutSeconds | int }}
+            fail_open: {{ .Values.praxis.metering.failOpen }}
+            metering_url: {{ $meteringUrl | quote }}
+            metering_auth_file: /etc/praxis-secrets/metering-token
+            source: {{ .Values.praxis.metering.source | quote }}
+            metering_feature_key: {{ .Values.praxis.metering.featureKey | quote }}
+            qos_enforcement: {{ .Values.praxis.enmaasPolicy.qosEnforcement | quote }}
+            credential_mode: {{ .Values.praxis.enmaasPolicy.credentialMode | quote }}
+            response_class_header: {{ .Values.praxis.enmaasPolicy.responseClassHeader | quote }}
+            main_burst: {{ .Values.praxis.enmaasPolicy.mainBurst | int }}
+            main_refill_per_second: {{ .Values.praxis.enmaasPolicy.mainRefillPerSecond | float64 }}
+            premium_burst: {{ .Values.praxis.enmaasPolicy.premiumBurst | int }}
+            premium_refill_per_second: {{ .Values.praxis.enmaasPolicy.premiumRefillPerSecond | float64 }}
+            allow_missing_model: {{ .Values.praxis.enmaasPolicy.allowMissingModel }}
+{{- if gt (len (default (list) .Values.praxis.enmaasPolicy.qosClusters)) 0 }}
+            qos_clusters:
+{{- range .Values.praxis.enmaasPolicy.qosClusters }}
+              - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- if gt (len (default (list) .Values.praxis.enmaasPolicy.keyClusters)) 0 }}
+            key_clusters:
+{{- range .Values.praxis.enmaasPolicy.keyClusters }}
+              - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- else }}
           - filter: external_metering
             metering_url: {{ $meteringUrl | quote }}
             internal_auth_file: /etc/praxis-secrets/metering-token
@@ -141,6 +173,7 @@ data:
             model_policy_check: {{ .Values.praxis.metering.modelPolicyCheck }}
             model_policy_fail_open: {{ .Values.praxis.metering.modelPolicyFailOpen }}
             default_model: "unknown"
+{{- end }}
 
           - filter: stream_usage_inject
           - filter: time_to_first_token
@@ -340,6 +373,38 @@ data:
             credentials_file: /etc/vertex-sa/sa-key.json
             clusters: [vertex]
 {{- end }}
+{{- if .Values.praxis.enmaasPolicy.enabled }}
+          # enmaas_policy combines metering with weighted-token QoS classification/enforcement
+          # (verified against the pinned praxis-ai digest). Replaces external_metering.
+          - filter: enmaas_policy
+            allow_private_endpoint: true
+            timeout_seconds: {{ .Values.praxis.metering.timeoutSeconds | int }}
+            fail_open: {{ .Values.praxis.metering.failOpen }}
+            metering_url: {{ $meteringUrl | quote }}
+            metering_auth_file: /etc/praxis-secrets/metering-token
+            source: {{ .Values.praxis.metering.source | quote }}
+            metering_feature_key: {{ .Values.praxis.metering.featureKey | quote }}
+            qos_enforcement: {{ .Values.praxis.enmaasPolicy.qosEnforcement | quote }}
+            credential_mode: {{ .Values.praxis.enmaasPolicy.credentialMode | quote }}
+            response_class_header: {{ .Values.praxis.enmaasPolicy.responseClassHeader | quote }}
+            main_burst: {{ .Values.praxis.enmaasPolicy.mainBurst | int }}
+            main_refill_per_second: {{ .Values.praxis.enmaasPolicy.mainRefillPerSecond | float64 }}
+            premium_burst: {{ .Values.praxis.enmaasPolicy.premiumBurst | int }}
+            premium_refill_per_second: {{ .Values.praxis.enmaasPolicy.premiumRefillPerSecond | float64 }}
+            allow_missing_model: {{ .Values.praxis.enmaasPolicy.allowMissingModel }}
+{{- if gt (len (default (list) .Values.praxis.enmaasPolicy.qosClusters)) 0 }}
+            qos_clusters:
+{{- range .Values.praxis.enmaasPolicy.qosClusters }}
+              - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- if gt (len (default (list) .Values.praxis.enmaasPolicy.keyClusters)) 0 }}
+            key_clusters:
+{{- range .Values.praxis.enmaasPolicy.keyClusters }}
+              - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- else }}
           - filter: external_metering
             metering_url: {{ $meteringUrl | quote }}
             internal_auth_file: /etc/praxis-secrets/metering-token
@@ -352,6 +417,7 @@ data:
             model_policy_check: {{ .Values.praxis.metering.modelPolicyCheck }}
             model_policy_fail_open: {{ .Values.praxis.metering.modelPolicyFailOpen }}
             default_model: "unknown"
+{{- end }}
 
           - filter: time_to_first_token
           - filter: token_count

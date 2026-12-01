@@ -1,0 +1,133 @@
+{{- if .Values.metering.rollup.enabled }}
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "metering-rollup") }}
+{{- $catalogCm := include "enmaas.componentName" (dict "root" . "component" "model-catalog") }}
+{{- $meteringDbSecret := "" }}
+{{- $meteringDbKey := "" }}
+{{- if .Values.postgresql.enabled }}
+  {{- $meteringDbSecret = include "enmaas.dbSecretName" . }}
+  {{- $meteringDbKey = "METERING_DB_URL" }}
+{{- else }}
+  {{- $meteringDbSecret = required "externalDatabase.metering.existingSecret is required when postgresql.enabled=false" .Values.externalDatabase.metering.existingSecret }}
+  {{- $meteringDbKey = required "externalDatabase.metering.secretKey must be non-empty when postgresql.enabled=false" (default "METERING_DB_URL" .Values.externalDatabase.metering.secretKey) }}
+{{- end }}
+# Dedicated rollup maintenance worker (same image as metering, METERING_MODE=rollup).
+# Mirrors the EnMaaS-opps metering-rollup deployment: single replica, Recreate strategy,
+# maintenance loop refreshing recent rollup hours + parity every refreshSeconds.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "metering-rollup") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering-rollup") | nindent 6 }}
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering-rollup") | nindent 8 }}
+      annotations:
+        checksum/model-catalog: {{ include (print $.Template.BasePath "/model-catalog-configmap.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "enmaas.podSecurityContext" (dict "root" . "component" "metering" "override" .Values.metering.podSecurityContext) | nindent 8 }}
+      containers:
+        - name: metering-rollup
+          image: {{ include "enmaas.image" .Values.metering.image | quote }}
+          imagePullPolicy: {{ .Values.metering.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.metering.ports.http }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.metering.ports.metrics }}
+              protocol: TCP
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $meteringDbSecret }}
+                  key: {{ $meteringDbKey }}
+            - name: HOME
+              value: "/tmp"
+            - name: TMPDIR
+              value: "/tmp"
+            - name: METERING_MODE
+              value: "rollup"
+            - name: MODEL_ACCESS_ENFORCEMENT
+              value: "off"
+            - name: MODEL_CATALOG_FILE
+              value: "/etc/praxis-catalog/praxis.yaml"
+            - name: ROLLUP_REFRESH_SECONDS
+              value: {{ .Values.metering.rollup.refreshSeconds | quote }}
+            - name: DB_MAX_OPEN_CONNS
+              value: {{ .Values.metering.dbPool.maxOpenConns | quote }}
+            - name: DB_MAX_IDLE_CONNS
+              value: {{ .Values.metering.dbPool.maxIdleConns | quote }}
+            - name: DB_CONN_MAX_LIFETIME_SECONDS
+              value: {{ .Values.metering.dbPool.connMaxLifetimeSeconds | quote }}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.metering.rollup.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: model-catalog
+              mountPath: /etc/praxis-catalog
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: model-catalog
+          configMap:
+            name: {{ $catalogCm }}
+        - name: tmp
+          emptyDir: {}
+      terminationGracePeriodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "enmaas.labels" (dict "root" . "component" "metering-rollup") | nindent 4 }}
+spec:
+  ports:
+    - name: metrics
+      port: {{ .Values.metering.ports.metrics }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering-rollup") | nindent 4 }}
+{{- end }}

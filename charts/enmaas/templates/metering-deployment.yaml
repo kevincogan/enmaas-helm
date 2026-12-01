@@ -2,6 +2,7 @@
 {{- $maasSvc := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
 {{- $maasUrl := printf "http://%s:%d" $maasSvc (int .Values.maasApi.ports.http) }}
 {{- $praxisCm := include "enmaas.componentName" (dict "root" . "component" "praxis-config") }}
+{{- $catalogCm := include "enmaas.componentName" (dict "root" . "component" "model-catalog") }}
 {{- $meteringDbSecret := "" }}
 {{- $meteringDbKey := "" }}
 {{- if .Values.postgresql.enabled }}
@@ -33,6 +34,7 @@ spec:
         {{- include "enmaas.selectorLabels" (dict "root" . "component" "metering") | nindent 8 }}
       annotations:
         checksum/praxis-config: {{ include (print $.Template.BasePath "/praxis-configmap.yaml") . | sha256sum }}
+        checksum/model-catalog: {{ include (print $.Template.BasePath "/model-catalog-configmap.yaml") . | sha256sum }}
         {{- with .Values.metering.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -126,6 +128,79 @@ spec:
                   name: {{ include "enmaas.managementApiSecretName" . }}
                   key: {{ .Values.secrets.managementApi.secretKey }}
             {{- end }}
+            {{- if .Values.metering.partnerApi.existingSecret }}
+            # Partner API auth (usage-report / model-policy / model-catalog endpoints)
+            - name: USAGE_REPORT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.metering.partnerApi.existingSecret }}
+                  key: usage-report
+            - name: MODEL_POLICY_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.metering.partnerApi.existingSecret }}
+                  key: model-policy
+            - name: MODEL_CATALOG_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.metering.partnerApi.existingSecret }}
+                  key: model-catalog
+            - name: USAGE_REPORT_API_SECRET_AIR
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.metering.partnerApi.existingSecret }}
+                  key: usage-report-air
+            - name: USAGE_REPORT_API_SECRET_AIBT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.metering.partnerApi.existingSecret }}
+                  key: usage-report-aibt
+            - name: MODEL_POLICY_API_SECRET_AIBT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.metering.partnerApi.existingSecret }}
+                  key: model-policy-aibt
+            - name: MODEL_CATALOG_API_SECRET_AIBT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.metering.partnerApi.existingSecret }}
+                  key: model-catalog-aibt
+            {{- end }}
+            {{- if .Values.metering.qos.enabled }}
+            # Weighted-token QoS classification (env contract mirrors EnMaaS-opps)
+            - name: QOS_ENABLED
+              value: "true"
+            - name: QOS_WINDOW_SECONDS
+              value: {{ .Values.metering.qos.windowSeconds | quote }}
+            - name: QOS_HOLD_WINDOW_SECONDS
+              value: {{ .Values.metering.qos.holdWindowSeconds | quote }}
+            - name: QOS_PREMIUM_MAX_TOKENS
+              value: {{ .Values.metering.qos.premiumMaxTokens | quote }}
+            - name: QOS_RATELIMIT_MIN_TOKENS
+              value: {{ .Values.metering.qos.rateLimitMinTokens | quote }}
+            - name: QOS_HOLD_MAIN_TOKENS
+              value: {{ .Values.metering.qos.holdMainTokens | quote }}
+            - name: QOS_HOLD_RATELIMIT_TOKENS
+              value: {{ .Values.metering.qos.holdRateLimitTokens | quote }}
+            - name: QOS_CACHE_READ_WEIGHT
+              value: {{ .Values.metering.qos.cacheReadWeight | quote }}
+            - name: QOS_CLASS_CACHE_SECONDS
+              value: {{ .Values.metering.qos.classCacheSeconds | quote }}
+            - name: QOS_HOLD_CACHE_SECONDS
+              value: {{ .Values.metering.qos.holdCacheSeconds | quote }}
+            - name: QOS_PROVIDERS
+              value: {{ .Values.metering.qos.providers | quote }}
+            - name: QOS_EXEMPT_TAG_KEY
+              value: {{ .Values.metering.qos.exemptTagKey | quote }}
+            - name: QOS_EXEMPT_TAG_VALUE
+              value: {{ .Values.metering.qos.exemptTagValue | quote }}
+            - name: QOS_KEY_ALIAS_PREMIUM
+              value: {{ .Values.metering.qos.keyAliasPremium | quote }}
+            - name: QOS_KEY_ALIAS_MAIN
+              value: {{ .Values.metering.qos.keyAliasMain | quote }}
+            - name: QOS_KEY_ALIAS_RATELIMIT
+              value: {{ .Values.metering.qos.keyAliasRateLimit | quote }}
+            {{- end }}
             - name: MAAS_API_URL
               value: {{ $maasUrl | quote }}
             - name: KEY_SERVICE_URL
@@ -202,7 +277,7 @@ spec:
       volumes:
         - name: model-catalog
           configMap:
-            name: {{ $praxisCm }}
+            name: {{ $catalogCm }}
         - name: tmp
           emptyDir: {}
       terminationGracePeriodSeconds: 30
