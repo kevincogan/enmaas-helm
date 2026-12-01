@@ -1,0 +1,297 @@
+name: kind-e2e
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kind-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NAMESPACE: enmaas
+  HELM_TIMEOUT: 10m
+
+jobs:
+  kind:
+    name: kind E2E (${{ matrix.scenario }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # bundled-postgres:  default chart + bundled PostgreSQL StatefulSet + NetworkPolicies
+        # anthropic-only:    unified listener path (examples/values-anthropic.yaml)
+        # external-postgres: postgresql.enabled=false against an in-cluster PostgreSQL
+        scenario:
+          - bundled-postgres
+          - anthropic-only
+          - external-postgres
+    steps:
+      - name: Check out repository
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Create kind cluster
+        # helm/kind-action v1.12.0
+        uses: helm/kind-action@a1b0e391336a6ee6713a0583f8c6240d70863de3
+        with:
+          cluster_name: enmaas
+          wait: 300s
+
+      # Shared install flags: kind is vanilla Kubernetes (no OpenShift Route CRD),
+      # so Routes are disabled and the verified numeric UID securityContextMode is used.
+      # Provider API keys are dummies: health checks and helm test never call upstreams.
+      - name: Install chart (bundled-postgres)
+        if: matrix.scenario == 'bundled-postgres'
+        run: |
+          set -euo pipefail
+          kubectl create namespace "${NAMESPACE}"
+
+          # Regression guard: a missing provider Secret must fail fast at render time
+          # (validateExistingSecrets=true) before any Pods are created.
+          if helm upgrade --install enmaas ./charts/enmaas -n "${NAMESPACE}" \
+              --set routes.enabled=false \
+              --set securityContextMode=kubernetes \
+              --set praxis.replicaCount=1 \
+              --set maasApi.replicaCount=1 \
+              --set networkPolicy.enabled=true \
+              --set postgresql.persistence.size=2Gi >/dev/null 2>&1; then
+            echo "FAIL: expected install to be rejected when the provider Secret is missing" >&2
+            exit 1
+          fi
+          echo "PASS: missing provider Secret rejected before creating Pods"
+
+          kubectl -n "${NAMESPACE}" create secret generic enmaas-provider-credentials \
+            --from-literal=OPENAI_API_KEY=ci-dummy-key
+
+          helm upgrade --install enmaas ./charts/enmaas -n "${NAMESPACE}" \
+            --set routes.enabled=false \
+            --set securityContextMode=kubernetes \
+            --set praxis.replicaCount=1 \
+            --set maasApi.replicaCount=1 \
+            --set networkPolicy.enabled=true \
+            --set postgresql.persistence.size=2Gi \
+            --wait --timeout "${HELM_TIMEOUT}"
+
+      - name: Install chart (anthropic-only)
+        if: matrix.scenario == 'anthropic-only'
+        run: |
+          set -euo pipefail
+          kubectl create namespace "${NAMESPACE}"
+          kubectl -n "${NAMESPACE}" create secret generic enmaas-provider-credentials \
+            --from-literal=ANTHROPIC_API_KEY=ci-dummy-key
+
+          helm upgrade --install enmaas ./charts/enmaas -n "${NAMESPACE}" \
+            -f examples/values-anthropic.yaml \
+            --set routes.enabled=false \
+            --set securityContextMode=kubernetes \
+            --set praxis.replicaCount=1 \
+            --set maasApi.replicaCount=1 \
+            --set networkPolicy.enabled=true \
+            --set postgresql.persistence.size=2Gi \
+            --wait --timeout "${HELM_TIMEOUT}"
+
+      - name: Deploy external PostgreSQL and install chart (external-postgres)
+        if: matrix.scenario == 'external-postgres'
+        run: |
+          set -euo pipefail
+          kubectl create namespace enmaas-db
+
+          # Per-run generated credential, kept strictly step-local (never exported to
+          # GITHUB_ENV or any later step): everything that needs it runs in this shell,
+          # and it reaches the Deployment only via a Kubernetes Secret.
+          DB_PASSWORD="$(openssl rand -hex 24)"
+          kubectl -n enmaas-db create secret generic enmaas-ext-postgres-credentials \
+            --from-literal=POSTGRES_PASSWORD="${DB_PASSWORD}"
+
+          kubectl -n enmaas-db apply -f - <<'EOF'
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: enmaas-ext-postgres-init
+          data:
+            01-init.sql: |
+              CREATE DATABASE maas;
+              CREATE DATABASE metering;
+          ---
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: enmaas-ext-postgres
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: enmaas-ext-postgres
+            template:
+              metadata:
+                labels:
+                  app: enmaas-ext-postgres
+              spec:
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 999
+                  runAsGroup: 999
+                  fsGroup: 999
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: postgresql
+                    image: registry.access.redhat.com/hi/postgresql@sha256:52e9435300b2fe89f8534e03e86d54179b86a1a4ca29a9c4bd426b000958a4b9
+                    env:
+                      - name: POSTGRES_PASSWORD
+                        valueFrom:
+                          secretKeyRef:
+                            name: enmaas-ext-postgres-credentials
+                            key: POSTGRES_PASSWORD
+                      - name: PGDATA
+                        value: /var/lib/postgresql/data/pgdata
+                    ports:
+                      - name: postgres
+                        containerPort: 5432
+                    readinessProbe:
+                      exec:
+                        command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+                      initialDelaySeconds: 5
+                      periodSeconds: 5
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      capabilities:
+                        drop: ["ALL"]
+                      runAsNonRoot: true
+                    volumeMounts:
+                      - name: data
+                        mountPath: /var/lib/postgresql/data
+                      - name: initdb
+                        mountPath: /docker-entrypoint-initdb.d
+                        readOnly: true
+                volumes:
+                  - name: data
+                    emptyDir: {}
+                  - name: initdb
+                    configMap:
+                      name: enmaas-ext-postgres-init
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: enmaas-ext-postgres
+          spec:
+            selector:
+              app: enmaas-ext-postgres
+            ports:
+              - name: postgres
+                port: 5432
+                targetPort: postgres
+          EOF
+          kubectl -n enmaas-db rollout status deploy/enmaas-ext-postgres --timeout=5m
+
+          # Verify the image's initdb contract actually created both databases before
+          # installing the chart (avoids a misleading chart-install failure otherwise).
+          # Image contract verified: hi/postgresql honors POSTGRES_PASSWORD/PGDATA and
+          # executes /docker-entrypoint-initdb.d/*.sql on first boot of empty PGDATA.
+          DB_COUNT="$(kubectl -n enmaas-db exec deploy/enmaas-ext-postgres -- \
+            psql -U postgres -d postgres -tAc \
+            "SELECT count(*) FROM pg_database WHERE datname IN ('maas','metering')" | tr -d '[:space:]')"
+          if [ "${DB_COUNT}" != "2" ]; then
+            echo "FAIL: expected maas + metering databases, found ${DB_COUNT}" >&2
+            kubectl -n enmaas-db logs deploy/enmaas-ext-postgres --tail=50 || true
+            exit 1
+          fi
+          echo "PASS: external PostgreSQL ready with maas + metering databases"
+
+          kubectl create namespace "${NAMESPACE}"
+          kubectl -n "${NAMESPACE}" create secret generic enmaas-provider-credentials \
+            --from-literal=OPENAI_API_KEY=ci-dummy-key
+          # DSN Secrets are built without shell interpolation: the step-local
+          # DB_PASSWORD is exported only to this python process, URL-encoded
+          # (mirroring the chart's urlquery defense-in-depth), serialized as a
+          # JSON Kubernetes List (properly escaped), and piped to kubectl via
+          # stdin — never in argv or a heredoc.
+          # sslmode=disable: kind-internal plaintext transport.
+          DB_PASSWORD="${DB_PASSWORD}" python3 - <<'PY' | kubectl -n enmaas apply -f -
+          import json
+          import os
+          from urllib.parse import quote
+
+          # URL-encode the password (defense-in-depth, mirroring the chart's own
+          # urlquery usage in templates/secrets.yaml) so any future change to the
+          # generator alphabet cannot alter URI parsing.
+          password = quote(os.environ["DB_PASSWORD"], safe="")
+          items = []
+          for name, key, db in (
+              ("enmaas-maas-db", "MAAS_DB_URL", "maas"),
+              ("enmaas-metering-db", "METERING_DB_URL", "metering"),
+          ):
+              dsn = (
+                  "postgresql://postgres:" + password
+                  + "@enmaas-ext-postgres.enmaas-db.svc.cluster.local:5432/"
+                  + db + "?sslmode=disable"
+              )
+              items.append({
+                  "apiVersion": "v1",
+                  "kind": "Secret",
+                  "metadata": {"name": name},
+                  "type": "Opaque",
+                  "stringData": {key: dsn},
+              })
+          print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))
+          PY
+
+          # NetworkPolicy egress for the external database targets the kind pod CIDR.
+          POD_CIDR="$(kubectl get node -o jsonpath='{.items[0].spec.podCIDR}')"
+          echo "kind pod CIDR: ${POD_CIDR}"
+
+          helm upgrade --install enmaas ./charts/enmaas -n "${NAMESPACE}" \
+            -f examples/values-external-postgres.yaml \
+            --set routes.enabled=false \
+            --set ingress.enabled=false \
+            --set securityContextMode=kubernetes \
+            --set praxis.replicaCount=1 \
+            --set maasApi.replicaCount=1 \
+            --set "networkPolicy.externalDatabaseCidrs={${POD_CIDR}}" \
+            --wait --timeout "${HELM_TIMEOUT}"
+
+      - name: Run helm test
+        run: helm test enmaas -n "${NAMESPACE}" --logs
+
+      - name: Verify upgrade preserves generated credentials (bundled-postgres)
+        if: matrix.scenario == 'bundled-postgres'
+        run: |
+          set -euo pipefail
+          BEFORE="$(kubectl -n "${NAMESPACE}" get secret enmaas-db-credentials -o jsonpath='{.data.MAAS_PASSWORD}')"
+          helm upgrade enmaas ./charts/enmaas -n "${NAMESPACE}" \
+            --set routes.enabled=false \
+            --set securityContextMode=kubernetes \
+            --set praxis.replicaCount=1 \
+            --set maasApi.replicaCount=1 \
+            --set networkPolicy.enabled=true \
+            --set postgresql.persistence.size=2Gi \
+            --wait --timeout "${HELM_TIMEOUT}"
+          AFTER="$(kubectl -n "${NAMESPACE}" get secret enmaas-db-credentials -o jsonpath='{.data.MAAS_PASSWORD}')"
+          if [ "${BEFORE}" != "${AFTER}" ]; then
+            echo "FAIL: bundled PostgreSQL credentials were regenerated across helm upgrade" >&2
+            exit 1
+          fi
+          echo "PASS: helm upgrade preserved bundled PostgreSQL credentials"
+          helm test enmaas -n "${NAMESPACE}" --logs
+
+      - name: Show pod status
+        if: always()
+        run: kubectl -n "${NAMESPACE}" get pods -o wide || true
+
+      - name: Dump diagnostics on failure
+        if: failure()
+        run: |
+          kubectl -n "${NAMESPACE}" get events --sort-by=.lastTimestamp | tail -50 || true
+          for pod in $(kubectl -n "${NAMESPACE}" get pods -o name); do
+            echo "=== ${pod} ==="
+            kubectl -n "${NAMESPACE}" describe "${pod}" || true
+            kubectl -n "${NAMESPACE}" logs "${pod}" --all-containers --tail=100 || true
+          done
