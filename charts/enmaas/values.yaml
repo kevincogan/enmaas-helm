@@ -221,7 +221,7 @@ maasApi:
   image:
     repository: quay.io/redhat-et/enmaas-api
     tag: ""
-    digest: "sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82"
+    digest: "sha256:12a0ca673e88e8ea37932f5b3682d576aa37f1cea4b9e5f1aca4ac33e99ad1d1"
     pullPolicy: IfNotPresent
 
   tenant: "models-as-a-service"
