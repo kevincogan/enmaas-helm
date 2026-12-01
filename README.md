@@ -70,8 +70,8 @@ helm test enmaas -n enmaas
 Retrieve the auto-generated Management API token and create a user with a `$5.00` monthly budget:
 
 ```bash
-DASHBOARD_HOST=$(oc -n enmaas get route enmaas-dash-health -o jsonpath='{.spec.host}')
-GATEWAY_HOST=$(oc -n enmaas get route enmaas-gw-health -o jsonpath='{.spec.host}')
+DASHBOARD_HOST=$(oc -n enmaas get route enmaas-dashboard -o jsonpath='{.spec.host}')
+GATEWAY_HOST=$(oc -n enmaas get route enmaas-gateway -o jsonpath='{.spec.host}')
 MGMT_TOKEN=$(kubectl -n enmaas get secret enmaas-management-api -o jsonpath='{.data.token}' | base64 -d)
 
 # 1. Create user
