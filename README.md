@@ -8,7 +8,7 @@ It deploys the complete EnMaaS stack using pinned `quay.io/redhat-et/*` images b
 |---|---|---|
 | **Praxis AI Gateway** | `quay.io/redhat-et/praxis-ai` | OpenAI & Anthropic API proxy, API-key authentication, intelligent routing, SSE token metering |
 | **MaaS API** | `quay.io/redhat-et/enmaas-api` | API key issuance, revocation, and internal key validation (`/internal/v1/api-keys/validate`) |
-| **PriceTag Metering & Dashboard** | `quay.io/redhat-et/secure-single-server-pricetag-metering` | Real-time quota enforcement, spend tracking, management & partner APIs, web dashboard |
+| **PriceTag Metering & Dashboard** | `quay.io/redhat-et/pricetag-metering` | Real-time quota enforcement, spend tracking, management & partner APIs, web dashboard |
 | **PostgreSQL** *(optional)* | `registry.access.redhat.com/hi/postgresql` | Bundled PostgreSQL 17 FIPS (`restricted-v2` safe) with separate `maas` and `metering` databases; disable to bring your own RDS/CNPG database |
 
 ## Security Defaults
