@@ -1,7 +1,7 @@
 CHART_DIR := charts/enmaas
 RELEASE   := enmaas
 
-.PHONY: lint template template-all test-maas-api kubeconform clean
+.PHONY: lint template template-all test-maas-api test-routing-overlays kubeconform clean
 
 lint:
 	helm lint $(CHART_DIR)
@@ -17,7 +17,10 @@ template:
 test-maas-api:
 	bash tests/maas-api.sh
 
-template-all: test-maas-api
+test-routing-overlays:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_routing_overlays.py
+
+template-all: test-maas-api test-routing-overlays
 	helm template $(RELEASE) $(CHART_DIR) | tee /tmp/enmaas-rendered.yaml >/dev/null
 	grep -q 'name: DEPLOYMENT_MODE' /tmp/enmaas-rendered.yaml
 	grep -q 'value: "standalone"' /tmp/enmaas-rendered.yaml

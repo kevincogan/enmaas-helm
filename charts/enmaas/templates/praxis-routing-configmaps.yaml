@@ -11,7 +11,7 @@
 {{- if .Values.providers.openai.enabled -}}
   {{- range (default (list) .Values.providers.openai.models) -}}
     {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" "openai" "catalog" (default (list "openai") .catalog) "owned_by" (default "openai" .ownedBy) -}}
-    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- $_ := set $c "provider" $c.cluster }}{{- end -}}
     {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
     {{- $openaiCandidates = append $openaiCandidates $c -}}
   {{- end -}}
@@ -19,7 +19,7 @@
 {{- if .Values.providers.vertex.enabled -}}
   {{- range (default (list) .Values.providers.vertex.openaiModels) -}}
     {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" "vertex" "provider" "vertex" "catalog" (default (list "openai") .catalog) "owned_by" (default "vertex" .ownedBy) "paths" (default (list "/v1/chat/completions") .paths) -}}
-    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- $_ := set $c "provider" $c.cluster }}{{- end -}}
     {{- $openaiCandidates = append $openaiCandidates $c -}}
   {{- end -}}
 {{- end -}}
@@ -27,7 +27,7 @@
   {{- if eq (default "openai" $prov.dialect) "openai" -}}
     {{- range (default (list) $prov.models) -}}
       {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" $prov.name "catalog" (default (list "openai") .catalog) "owned_by" (default $prov.name .ownedBy) -}}
-      {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+      {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- $_ := set $c "provider" $c.cluster }}{{- end -}}
       {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
       {{- $openaiCandidates = append $openaiCandidates $c -}}
     {{- end -}}
@@ -42,7 +42,8 @@ metadata:
     {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
 data:
   routing-overlay.json: |
-{{ $openaiOverlay | toPrettyJson | indent 4 }}
+{{ include "enmaas.routingEnvelope" (dict "root" . "overlay" $openaiOverlay) | indent 4 }}
+{{ printf "\n" }}
 {{- end }}
 
 {{- if $hasUnified }}
@@ -50,7 +51,7 @@ data:
 {{- if .Values.providers.anthropic.enabled -}}
   {{- range (default (list) .Values.providers.anthropic.models) -}}
     {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" "anthropic" "catalog" (default (list "anthropic") .catalog) "owned_by" (default "anthropic" .ownedBy) -}}
-    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- $_ := set $c "provider" $c.cluster }}{{- end -}}
     {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
     {{- $unifiedCandidates = append $unifiedCandidates $c -}}
   {{- end -}}
@@ -58,7 +59,7 @@ data:
 {{- if .Values.providers.vertex.enabled -}}
   {{- range (default (list) .Values.providers.vertex.anthropicModels) -}}
     {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" "vertex" "provider" "vertex" "catalog" (default (list "anthropic") .catalog) "owned_by" (default "vertex" .ownedBy) -}}
-    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+    {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- $_ := set $c "provider" $c.cluster }}{{- end -}}
     {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
     {{- $unifiedCandidates = append $unifiedCandidates $c -}}
   {{- end -}}
@@ -67,7 +68,7 @@ data:
   {{- if eq (default "openai" $prov.dialect) "anthropic" -}}
     {{- range (default (list) $prov.models) -}}
       {{- $c := dict "kind" "inference_model" "name" .name "site" "enmaas" "cluster" $prov.name "catalog" (default (list "anthropic") .catalog) "owned_by" (default $prov.name .ownedBy) -}}
-      {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- end -}}
+      {{- if .targetModel }}{{- $_ := set $c "target_model" .targetModel }}{{- $_ := set $c "provider" $c.cluster }}{{- end -}}
       {{- if .paths }}{{- $_ := set $c "paths" .paths }}{{- end -}}
       {{- $unifiedCandidates = append $unifiedCandidates $c -}}
     {{- end -}}
@@ -83,5 +84,6 @@ metadata:
     {{- include "enmaas.labels" (dict "root" . "component" "praxis") | nindent 4 }}
 data:
   routing-overlay.json: |
-{{ $unifiedOverlay | toPrettyJson | indent 4 }}
+{{ include "enmaas.routingEnvelope" (dict "root" . "overlay" $unifiedOverlay) | indent 4 }}
+{{ printf "\n" }}
 {{- end }}

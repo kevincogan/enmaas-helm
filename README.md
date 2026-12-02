@@ -173,6 +173,15 @@ A model-catalog ConfigMap (`<release>-model-catalog`) is always generated from t
 `providers` values and consumed by metering and the rollup worker via
 `MODEL_CATALOG_FILE`.
 
+Routing ConfigMaps use the pinned Praxis schema `1.0.0` content-addressed
+envelope. The semantic SHA-256 covers candidates, local site, network and
+selection policy, using canonical JSON. Aliases retain their target model
+and existing provider routing. Scope identifies the release namespace and
+gateway. Provenance identifies the Helm release and revision; because Helm
+supplies no persistent render timestamp, `rendered_at` is the explicit epoch
+sentinel `1970-01-01T00:00:00Z`, not a wall-clock deployment receipt. Repeated
+renders of unchanged inputs remain stable.
+
 See `examples/values-qos.yaml` for a complete working example.
 
 ---
@@ -215,5 +224,22 @@ See `examples/values-qos.yaml` for a complete working example.
 ```bash
 make lint          # Run helm lint across default and example values
 make test-maas-api # Check MaaS API runtime, database, and monitoring contracts
+make test-routing-overlays # Check envelope digests, alias routing, and canonical escaping
 make template-all  # Render all scenarios (OpenShift, K8s Ingress, multi-provider, external DB)
 ```
+
+To validate the generated alias configuration and every example's routing
+overlays against the exact pinned image, use an available AMD64 container
+runtime (Podman or Docker). This is opt-in, uses synthetic credentials and
+network-disabled temporary containers, and never accesses Kubernetes:
+
+```bash
+python3 tests/validate_praxis_image.py --engine docker
+# Or select an existing AMD64 Podman connection:
+python3 tests/validate_praxis_image.py --connection amd-remote
+```
+
+The image check also reproduces rejection of the original flat alias overlay
+and verifies that tampered content fails digest validation. Example overlay
+checks isolate routing from unrelated provider credential filters; they do
+not establish live backend connectivity or inference qualification.
