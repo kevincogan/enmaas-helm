@@ -326,6 +326,8 @@ metering:
   # -- Enable the /api/v1/management/* control-plane API (users, budgets, prices, policy, keys)
   managementApi:
     enabled: true
+    # -- Browser origin permitted for standalone login/session changes (defaults to the dashboard URL)
+    publicOrigin: ""
 
   # -- Optional public URLs shown on the welcome/dashboard pages (auto-derived from routes/ingress when empty)
   welcomeGatewayUrl: ""

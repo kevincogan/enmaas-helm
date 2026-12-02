@@ -122,11 +122,15 @@ spec:
                   name: {{ include "enmaas.userManagementSecretName" . }}
                   key: {{ .Values.secrets.userManagement.secretKey }}
             {{- if .Values.metering.managementApi.enabled }}
+            - name: DEPLOYMENT_MODE
+              value: "standalone"
             - name: MANAGEMENT_API_SECRET
               valueFrom:
                 secretKeyRef:
                   name: {{ include "enmaas.managementApiSecretName" . }}
                   key: {{ .Values.secrets.managementApi.secretKey }}
+            - name: MANAGEMENT_PUBLIC_ORIGIN
+              value: {{ default (include "enmaas.welcomeDashboardUrl" .) .Values.metering.managementApi.publicOrigin | quote }}
             {{- end }}
             {{- if .Values.metering.partnerApi.existingSecret }}
             # Partner API auth (usage-report / model-policy / model-catalog endpoints)

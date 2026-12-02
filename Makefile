@@ -15,7 +15,13 @@ template:
 	helm template $(RELEASE) $(CHART_DIR)
 
 template-all:
-	helm template $(RELEASE) $(CHART_DIR) >/dev/null
+	helm template $(RELEASE) $(CHART_DIR) | tee /tmp/enmaas-rendered.yaml >/dev/null
+	grep -q 'name: DEPLOYMENT_MODE' /tmp/enmaas-rendered.yaml
+	grep -q 'value: "standalone"' /tmp/enmaas-rendered.yaml
+	grep -q 'name: MANAGEMENT_PUBLIC_ORIGIN' /tmp/enmaas-rendered.yaml
+	helm template $(RELEASE) $(CHART_DIR) --set metering.managementApi.enabled=false | tee /tmp/enmaas-cluster-rendered.yaml >/dev/null
+	! grep -q 'name: DEPLOYMENT_MODE' /tmp/enmaas-cluster-rendered.yaml
+	! grep -q 'name: MANAGEMENT_API_SECRET' /tmp/enmaas-cluster-rendered.yaml
 	helm template $(RELEASE) $(CHART_DIR) -f examples/values-openai.yaml >/dev/null
 	helm template $(RELEASE) $(CHART_DIR) -f examples/values-anthropic.yaml >/dev/null
 	helm template $(RELEASE) $(CHART_DIR) -f examples/values-multi-provider.yaml >/dev/null

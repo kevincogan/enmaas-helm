@@ -182,7 +182,8 @@ See `examples/values-qos.yaml` for a complete working example.
 | `praxis.apiKeyAuth.cacheTtlSeconds` | `0` | API key validation cache TTL (`0` = immediate revocation) |
 | `praxis.metering.failOpen` | `true` | Fail open if metering is unreachable (set `false` to fail closed during outages) |
 | `maasApi.flavor` | `"python"` | `"python"` (`quay.io/redhat-et/enmaas-api`) or `"go"` (`redhat-et/maas-api`) |
-| `metering.managementApi.enabled` | `true` | Enable `/api/v1/management/*` control-plane API |
+| `metering.managementApi.enabled` | `true` | Enable standalone `/api/v1/management/*` control-plane API |
+| `metering.managementApi.publicOrigin` | `""` | Browser origin for standalone login/session changes (defaults to the dashboard URL) |
 | `postgresql.enabled` | `true` | Deploy bundled PostgreSQL 17 StatefulSet |
 | `externalDatabase.maas.existingSecret` | `""` | Secret with `MAAS_DB_URL` when `postgresql.enabled=false` |
 | `externalDatabase.metering.existingSecret` | `""` | Secret with `METERING_DB_URL` when `postgresql.enabled=false` |
