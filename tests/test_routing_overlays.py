@@ -24,6 +24,16 @@ def render(values=None, fixture=None):
         r"(?m)^  routing-overlay.json: \|\n((?:    [^\n]*\n|\n)*)", result.stdout)]
 
 
+def catalog_bundle(values=None, fixture=None):
+    command = ["helm", "template", "routing-test", str(ROOT / "charts/enmaas"), "--namespace", "routing-test"]
+    if fixture:
+        command += ["-f", str(ROOT / fixture)]
+    for template in ["model-catalog-configmap", "metering-deployment", "rbac"]:
+        command += ["--show-only", "templates/" + template + ".yaml"]
+    result = subprocess.run(command + ["-f", "-"], input=json.dumps(values or {}), text=True, capture_output=True, check=True)
+    return result.stdout
+
+
 def custom(model, target):
     return {"providers": {"openai": {"enabled": False}, "custom": [{
         "name": "qwen-gpu", "host": "10.0.0.4", "port": 8000,
@@ -60,6 +70,33 @@ class RoutingOverlayContract(unittest.TestCase):
                 self.assertTrue(docs)
                 for doc in docs:
                     self.check_envelope(doc)
+
+    def test_pricetag_flat_catalog_projection_and_wiring(self):
+        for fixture in [None, "examples/values-openai.yaml", "examples/values-anthropic.yaml",
+                        "examples/values-multi-provider.yaml", "examples/values-external-postgres.yaml", "examples/values-qos.yaml"]:
+            with self.subTest(fixture=fixture):
+                bundle = catalog_bundle(fixture=fixture)
+                bodies = re.findall(r"(?m)^  routing-overlay.json: \|\n((?:    [^\n]*\n|\n)*)", bundle)
+                self.assertEqual(len(bodies), 1, "PriceTag needs a flat projection in the existing catalog ConfigMap")
+                projection = json.loads(textwrap.dedent(bodies[0]))
+                native = [candidate for doc in render(fixture=fixture) for candidate in doc["overlay"]["candidates"]]
+                self.assertEqual({(c["name"], c["cluster"], c["owned_by"]) for c in projection["candidates"]},
+                                 {(c["name"], c["cluster"], c["owned_by"]) for c in native})
+                for candidate in projection["candidates"]:
+                    self.assertEqual(set(candidate), {"name", "cluster", "owned_by"})
+                self.assertRegex(bundle, r'name: ROUTING_OVERLAY_CONFIGMAPS\n\s+value: "routing-test-enmaas-model-catalog"')
+                self.assertRegex(bundle, r'name: PIPELINE_CONFIGMAP\n\s+value: "routing-test-enmaas-praxis-config"')
+                self.assertRegex(bundle, r'resourceNames:\n(?:\s+- [^\n]+\n)*\s+- "routing-test-enmaas-model-catalog"')
+                self.assertIn("  praxis.yaml: |", bundle)
+
+    def test_alias_catalog_and_checksum_change(self):
+        values = custom("local/qwen", "qwen-served")
+        before = catalog_bundle(values)
+        self.assertIn('"name":"local/qwen"', before)
+        self.assertNotIn('"name":"qwen-served"', before)
+        values["providers"]["custom"][0]["models"].append({"name": "local/second", "targetModel": "qwen-served"})
+        after = catalog_bundle(values)
+        self.assertNotEqual(re.search(r"checksum/model-catalog: (\w+)", before)[1], re.search(r"checksum/model-catalog: (\w+)", after)[1])
 
     def test_nonalias_routes_preserve_existing_provider_metadata(self):
         for candidate in render()[0]["overlay"]["candidates"]:

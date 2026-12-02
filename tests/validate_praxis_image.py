@@ -42,7 +42,7 @@ def isolated_overlay(document):
     overlay_path = "routing/openai/routing-overlay.json"
     return {"praxis.yaml": json.dumps({
                 "listeners": [{"name": "validation", "address": "127.0.0.1:8080", "filter_chains": ["validation"]}],
-                "filter_chains": [{"name": "validation", "filters": [{"filter": "intelligent_route", "overlay_file": "/tmp/enmaas-validation/routing/openai/routing-overlay.json"}]}]}),
+                "filter_chains": [{"name": "validation", "filters": [{"filter": "model_catalog", "format": "openai", "overlay_file": "/tmp/enmaas-validation/routing/openai/routing-overlay.json"}, {"filter": "intelligent_route", "overlay_file": "/tmp/enmaas-validation/routing/openai/routing-overlay.json"}]}]}),
                 overlay_path: json.dumps(document, ensure_ascii=False)}
 
 

@@ -1,10 +1,7 @@
 {{- if .Values.metering.rbac.create }}
 {{- $sa := include "enmaas.componentName" (dict "root" . "component" "metering") }}
 {{- $praxisCm := include "enmaas.componentName" (dict "root" . "component" "praxis-config") }}
-{{- $openaiCm := include "enmaas.componentName" (dict "root" . "component" "praxis-routing-openai") }}
-{{- $unifiedCm := include "enmaas.componentName" (dict "root" . "component" "praxis-routing-unified") }}
-{{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
-{{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
+{{- $catalogCm := include "enmaas.componentName" (dict "root" . "component" "model-catalog") }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -16,12 +13,7 @@ rules:
     resources: ["configmaps"]
     resourceNames:
       - {{ $praxisCm | quote }}
-      {{- if $hasOpenai }}
-      - {{ $openaiCm | quote }}
-      {{- end }}
-      {{- if $hasUnified }}
-      - {{ $unifiedCm | quote }}
-      {{- end }}
+      - {{ $catalogCm | quote }}
     verbs: ["get"]
   {{- if .Values.crds.install }}
   # Kubernetes-adapter subscription source (mirrors the EnMaaS-opps metering-service Role)
