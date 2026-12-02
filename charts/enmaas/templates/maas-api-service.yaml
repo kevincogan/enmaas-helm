@@ -1,16 +1,13 @@
 {{- $name := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
-{{- $metricsEnabled := ne .Values.maasApi.flavor "python" }}
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ $name }}
   labels:
     {{- include "enmaas.labels" (dict "root" . "component" "maas-api") | nindent 4 }}
-  {{- if $metricsEnabled }}
   annotations:
     prometheus.io/scrape: "true"
     prometheus.io/port: {{ .Values.maasApi.ports.metrics | int | quote }}
-  {{- end }}
 spec:
   type: ClusterIP
   ports:
@@ -18,11 +15,9 @@ spec:
       port: {{ .Values.maasApi.ports.http | int }}
       targetPort: http
       protocol: TCP
-    {{- if $metricsEnabled }}
     - name: metrics
       port: {{ .Values.maasApi.ports.metrics | int }}
       targetPort: metrics
       protocol: TCP
-    {{- end }}
   selector:
     {{- include "enmaas.selectorLabels" (dict "root" . "component" "maas-api") | nindent 4 }}

@@ -2,10 +2,8 @@
 {{- $monitors := list
   (dict "component" "praxis"   "port" "metrics" "path" "/metrics")
   (dict "component" "metering" "port" "metrics" "path" "/metrics")
+  (dict "component" "maas-api" "port" "metrics" "path" "/metrics")
 }}
-{{- if ne .Values.maasApi.flavor "python" }}
-  {{- $monitors = append $monitors (dict "component" "maas-api" "port" "metrics" "path" "/metrics") }}
-{{- end }}
 {{- if .Values.metering.rollup.enabled }}
   {{- $monitors = append $monitors (dict "component" "metering-rollup" "port" "metrics" "path" "/metrics") }}
 {{- end }}

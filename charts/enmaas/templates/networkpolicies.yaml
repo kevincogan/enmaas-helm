@@ -173,11 +173,9 @@ spec:
       ports:
         - port: {{ .Values.maasApi.ports.http | int }}
           protocol: TCP
-        {{- if ne .Values.maasApi.flavor "python" }}
         - port: {{ .Values.maasApi.ports.metrics | int }}
           protocol: TCP
-        {{- end }}
-    {{- if and $hasMonitoring (ne .Values.maasApi.flavor "python") }}
+    {{- if $hasMonitoring }}
     # Prometheus/monitoring namespaces may scrape the maas-api metrics port
     - from:
         - namespaceSelector:

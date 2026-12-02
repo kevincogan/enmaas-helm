@@ -1,7 +1,7 @@
 CHART_DIR := charts/enmaas
 RELEASE   := enmaas
 
-.PHONY: lint template template-all kubeconform clean
+.PHONY: lint template template-all test-maas-api kubeconform clean
 
 lint:
 	helm lint $(CHART_DIR)
@@ -14,7 +14,10 @@ lint:
 template:
 	helm template $(RELEASE) $(CHART_DIR)
 
-template-all:
+test-maas-api:
+	bash tests/maas-api.sh
+
+template-all: test-maas-api
 	helm template $(RELEASE) $(CHART_DIR) | tee /tmp/enmaas-rendered.yaml >/dev/null
 	grep -q 'name: DEPLOYMENT_MODE' /tmp/enmaas-rendered.yaml
 	grep -q 'value: "standalone"' /tmp/enmaas-rendered.yaml

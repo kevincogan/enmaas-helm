@@ -213,8 +213,7 @@ spec:
               value: "X-MaaS-Username"
             - name: KEY_SERVICE_GROUPS_HEADER
               value: "X-MaaS-Group"
-            # Both python (quay.io/redhat-et/enmaas-api) and go (maas-api) flavors serve
-            # /internal/v1/api-keys/validate on maasApi.ports.http.
+            # MaaS API serves /internal/v1/api-keys/validate on maasApi.ports.http.
             - name: MAAS_VALIDATE_URL
               value: {{ printf "%s/internal/v1/api-keys/validate" $maasUrl | quote }}
             - name: PARTNER_USER_KEY_GROUP

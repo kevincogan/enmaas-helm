@@ -57,62 +57,19 @@ spec:
       {{- end }}
       securityContext:
         {{- include "enmaas.podSecurityContext" (dict "root" . "component" "maas-api" "override" .Values.maasApi.podSecurityContext) | nindent 8 }}
-      {{- if eq .Values.maasApi.flavor "python" }}
-      initContainers:
-        - name: maas-migrate
-          image: {{ include "enmaas.image" .Values.maasApi.image | quote }}
-          imagePullPolicy: {{ .Values.maasApi.image.pullPolicy }}
-          workingDir: /srv/enmaas-api
-          command: ["python", "-m", "app.migrate"]
-          env:
-            # Verified EnMaaS-opps runtime contract: both python enmaas-api (app.migrate & app.main)
-            # and go maas-api read their PostgreSQL DSN from DATABASE_URL; the bundled PostgreSQL
-            # Secret stores it under MAAS_DB_URL to coexist with METERING_DB_URL in one Secret.
-            - name: DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $dbSecret }}
-                  key: {{ $dbKey }}
-            - name: PYTHONDONTWRITEBYTECODE
-              value: "1"
-            - name: HOME
-              value: "/tmp"
-            - name: XDG_CACHE_HOME
-              value: "/tmp/.cache"
-            - name: TMPDIR
-              value: "/tmp"
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-            readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            seccompProfile:
-              type: RuntimeDefault
-          volumeMounts:
-            - name: tmp
-              mountPath: /tmp
-      {{- end }}
       containers:
         - name: maas-api
           image: {{ include "enmaas.image" .Values.maasApi.image | quote }}
           imagePullPolicy: {{ .Values.maasApi.image.pullPolicy }}
-          {{- if eq .Values.maasApi.flavor "python" }}
-          # Pinned quay.io/redhat-et/enmaas-api image entrypoint launches the FastAPI server from /srv/enmaas-api (matching EnMaaS-opps).
-          workingDir: /srv/enmaas-api
-          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.maasApi.ports.http | int }}
               protocol: TCP
-            {{- if ne .Values.maasApi.flavor "python" }}
             - name: metrics
               containerPort: {{ .Values.maasApi.ports.metrics | int }}
               protocol: TCP
-            {{- end }}
           env:
-            # Verified EnMaaS-opps runtime contract: both python enmaas-api and go maas-api read
-            # DATABASE_URL and expose GET /health on maasApi.ports.http.
+            # MaaS API reads its PostgreSQL DSN from DATABASE_URL.
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -124,18 +81,6 @@ spec:
               value: "/tmp/.cache"
             - name: TMPDIR
               value: "/tmp"
-            - name: LOG_LEVEL
-              value: {{ .Values.maasApi.logLevel | quote }}
-            {{- if eq .Values.maasApi.flavor "python" }}
-            - name: TENANT
-              value: {{ .Values.maasApi.tenant | quote }}
-            - name: PORT
-              value: {{ .Values.maasApi.ports.http | quote }}
-            - name: METRICS_ENABLED
-              value: "false"
-            - name: PYTHONDONTWRITEBYTECODE
-              value: "1"
-            {{- else }}
             - name: MAAS_DEPLOYMENT_PROFILE
               value: "enmaas"
             - name: MAAS_SUBSCRIPTION_MODE
@@ -156,7 +101,6 @@ spec:
               value: "false"
             - name: API_KEY_MAX_EXPIRATION_DAYS
               value: {{ .Values.maasApi.maxExpirationDays | quote }}
-            {{- end }}
             {{- with .Values.maasApi.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

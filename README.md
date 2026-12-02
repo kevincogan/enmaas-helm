@@ -9,13 +9,15 @@ It deploys the complete EnMaaS stack using pinned images by default. The chart r
 | Component | Role | Values Path | Image Repository | Pinned Digest | Source Project |
 |---|---|---|---|---|---|
 | Praxis AI Gateway | OpenAI and Anthropic API proxy, authentication, routing, and SSE metering | `praxis.image` | `quay.io/redhat-et/praxis-ai` | `sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc` | [`redhat-et/praxis-ai`](https://github.com/redhat-et/praxis-ai) |
-| MaaS API | API-key issuance, revocation, and internal validation | `maasApi.image` | `quay.io/redhat-et/enmaas-api` | `sha256:12a0ca673e88e8ea37932f5b3682d576aa37f1cea4b9e5f1aca4ac33e99ad1d1` | [`redhat-et/enmaas-api`](https://github.com/redhat-et/enmaas-api) |
+| MaaS API | API-key issuance, revocation, and internal validation | `maasApi.image` | `quay.io/modden/enmaas-maas-api` | `sha256:fc4cec4e0f7737242f3a9f158dfe1c8d7576190b52eaa50d004e7877e0f19c83` | [`redhat-et/maas-api`](https://github.com/redhat-et/maas-api) |
 | PriceTag Metering API and dashboard | Quota enforcement, spend tracking, management and partner APIs, and dashboard | `metering.image` | `quay.io/redhat-et/pricetag-metering` | `sha256:e3984676f7596a75d25dad4b1c1514d9836ae9017920007e0b9fdea01765457e` | [`redhat-et/pricetag-metering`](https://github.com/redhat-et/pricetag-metering) |
 | PriceTag rollup worker, when enabled | Dedicated maintenance and backfill worker using the metering image | `metering.image` | `quay.io/redhat-et/pricetag-metering` | `sha256:e3984676f7596a75d25dad4b1c1514d9836ae9017920007e0b9fdea01765457e` | [`redhat-et/pricetag-metering`](https://github.com/redhat-et/pricetag-metering) |
 | PostgreSQL, when bundled | Bundled PostgreSQL 17 with separate `maas` and `metering` databases | `postgresql.image` | `registry.access.redhat.com/hi/postgresql` | `sha256:52e9435300b2fe89f8534e03e86d54179b86a1a4ca29a9c4bd426b000958a4b9` | Red Hat certified PostgreSQL 17 image |
 | Helm connection test | Chart connection and endpoint validation test pod | `tests.image` | `registry.access.redhat.com/ubi9/ubi-minimal` | `sha256:6b3eee1cd23c2a045648e963546a733110a5d53f190bce03157eff172d633892` | Red Hat Universal Base Image 9 minimal |
 
-The default MaaS API image is the Python `enmaas-api` implementation. Setting `maasApi.flavor=go` changes the expected image contract to the Go `redhat-et/maas-api` implementation, but operators must also provide the corresponding repository and digest overrides.
+The MaaS API is built exclusively from **[`redhat-et/maas-api`](https://github.com/redhat-et/maas-api)**. The pinned image's OCI source and revision labels identify that repository at commit `4ac13efb74c2b7a40796335287f7448ed1286ba2`. The chart runs its EnMaaS standalone profile with PostgreSQL configured through `DATABASE_URL`; the service applies its embedded schema migrations on startup and exposes HTTP health and metrics endpoints.
+
+The image currently publishes to `quay.io/modden/enmaas-maas-api`. [MaaS API PR #1](https://github.com/redhat-et/maas-api/pull/1) proposes `quay.io/redhat-et/enmaas-api` as another registry destination for the same source. Image updates must come from `redhat-et/maas-api`; verify the OCI source and revision labels before updating the chart's repository and digest pin. A new image publication does not automatically change the chart's pinned digest.
 
 ## Security Defaults
 
@@ -187,7 +189,6 @@ See `examples/values-qos.yaml` for a complete working example.
 | `praxis.replicaCount` | `2` | Praxis gateway replicas |
 | `praxis.apiKeyAuth.cacheTtlSeconds` | `0` | API key validation cache TTL (`0` = immediate revocation) |
 | `praxis.metering.failOpen` | `true` | Fail open if metering is unreachable (set `false` to fail closed during outages) |
-| `maasApi.flavor` | `"python"` | `"python"` (`quay.io/redhat-et/enmaas-api`) or `"go"` (`redhat-et/maas-api`) |
 | `metering.managementApi.enabled` | `true` | Enable standalone `/api/v1/management/*` control-plane API |
 | `metering.managementApi.publicOrigin` | `""` | Browser origin for standalone login/session changes (defaults to the dashboard URL) |
 | `postgresql.enabled` | `true` | Deploy bundled PostgreSQL 17 StatefulSet |
@@ -211,5 +212,6 @@ See `examples/values-qos.yaml` for a complete working example.
 
 ```bash
 make lint          # Run helm lint across default and example values
+make test-maas-api # Check MaaS API runtime, database, and monitoring contracts
 make template-all  # Render all scenarios (OpenShift, K8s Ingress, multi-provider, external DB)
 ```
