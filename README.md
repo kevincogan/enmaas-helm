@@ -1,5 +1,7 @@
 # EnMaaS Helm Chart
 
+[Automated Quay image digest refresh](docs/image-refresh.md) describes the daily/manual update PRs and maintainer setup.
+
 Helm chart for deploying **Enterprise Models-as-a-Service (EnMaaS)** on OpenShift and Kubernetes.
 
 It deploys the complete EnMaaS stack using pinned images by default. The chart resolves each image from `values.yaml`, always pins an immutable `sha256` digest, and leaves `tag` empty unless an operator explicitly overrides it.
