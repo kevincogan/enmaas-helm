@@ -2,14 +2,20 @@
 
 Helm chart for deploying **Enterprise Models-as-a-Service (EnMaaS)** on OpenShift and Kubernetes.
 
-It deploys the complete EnMaaS stack using pinned `quay.io/redhat-et/*` images by default:
+It deploys the complete EnMaaS stack using pinned images by default. The chart resolves each image from `values.yaml`, always pins an immutable `sha256` digest, and leaves `tag` empty unless an operator explicitly overrides it.
 
-| Component | Default Image | Role |
-|---|---|---|
-| **Praxis AI Gateway** | `quay.io/redhat-et/praxis-ai` | OpenAI & Anthropic API proxy, API-key authentication, intelligent routing, SSE token metering |
-| **MaaS API** | `quay.io/redhat-et/enmaas-api` | API key issuance, revocation, and internal key validation (`/internal/v1/api-keys/validate`) |
-| **PriceTag Metering & Dashboard** | `quay.io/redhat-et/pricetag-metering` | Real-time quota enforcement, spend tracking, management & partner APIs, web dashboard |
-| **PostgreSQL** *(optional)* | `registry.access.redhat.com/hi/postgresql` | Bundled PostgreSQL 17 FIPS (`restricted-v2` safe) with separate `maas` and `metering` databases; disable to bring your own RDS/CNPG database |
+### Default Image Inventory
+
+| Component | Role | Values Path | Image Repository | Pinned Digest | Source Project |
+|---|---|---|---|---|---|
+| Praxis AI Gateway | OpenAI and Anthropic API proxy, authentication, routing, and SSE metering | `praxis.image` | `quay.io/redhat-et/praxis-ai` | `sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc` | [`redhat-et/praxis-ai`](https://github.com/redhat-et/praxis-ai) |
+| MaaS API | API-key issuance, revocation, and internal validation | `maasApi.image` | `quay.io/redhat-et/enmaas-api` | `sha256:12a0ca673e88e8ea37932f5b3682d576aa37f1cea4b9e5f1aca4ac33e99ad1d1` | [`redhat-et/enmaas-api`](https://github.com/redhat-et/enmaas-api) |
+| PriceTag Metering API and dashboard | Quota enforcement, spend tracking, management and partner APIs, and dashboard | `metering.image` | `quay.io/redhat-et/pricetag-metering` | `sha256:e3984676f7596a75d25dad4b1c1514d9836ae9017920007e0b9fdea01765457e` | [`redhat-et/pricetag-metering`](https://github.com/redhat-et/pricetag-metering) |
+| PriceTag rollup worker, when enabled | Dedicated maintenance and backfill worker using the metering image | `metering.image` | `quay.io/redhat-et/pricetag-metering` | `sha256:e3984676f7596a75d25dad4b1c1514d9836ae9017920007e0b9fdea01765457e` | [`redhat-et/pricetag-metering`](https://github.com/redhat-et/pricetag-metering) |
+| PostgreSQL, when bundled | Bundled PostgreSQL 17 with separate `maas` and `metering` databases | `postgresql.image` | `registry.access.redhat.com/hi/postgresql` | `sha256:52e9435300b2fe89f8534e03e86d54179b86a1a4ca29a9c4bd426b000958a4b9` | Red Hat certified PostgreSQL 17 image |
+| Helm connection test | Chart connection and endpoint validation test pod | `tests.image` | `registry.access.redhat.com/ubi9/ubi-minimal` | `sha256:6b3eee1cd23c2a045648e963546a733110a5d53f190bce03157eff172d633892` | Red Hat Universal Base Image 9 minimal |
+
+The default MaaS API image is the Python `enmaas-api` implementation. Setting `maasApi.flavor=go` changes the expected image contract to the Go `redhat-et/maas-api` implementation, but operators must also provide the corresponding repository and digest overrides.
 
 ## Security Defaults
 
