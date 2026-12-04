@@ -219,7 +219,7 @@ maasApi:
   image:
     repository: quay.io/modden/enmaas-maas-api
     tag: ""
-    digest: "sha256:fc4cec4e0f7737242f3a9f158dfe1c8d7576190b52eaa50d004e7877e0f19c83"
+    digest: "sha256:26fb331596abab233ac56f2c94fcb1ce7f207f83743d280ebb7791e3afe52de1"
     pullPolicy: IfNotPresent
 
   tenant: "models-as-a-service"
