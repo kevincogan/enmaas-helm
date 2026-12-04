@@ -217,9 +217,9 @@ praxis:
 maasApi:
   replicaCount: 2
   image:
-    repository: quay.io/modden/enmaas-maas-api
-    tag: ""
-    digest: "sha256:26fb331596abab233ac56f2c94fcb1ce7f207f83743d280ebb7791e3afe52de1"
+    repository: quay.io/redhat-et/enmaas-api
+    tag: "sha-b169f5a725c30edfb2aafaa289d3621ffaf27345"
+    digest: "sha256:cadfb155250de3db167888f82eb532122aa7b4e0ad55f9c22a849b61eb295878"
     pullPolicy: IfNotPresent
 
   tenant: "models-as-a-service"
