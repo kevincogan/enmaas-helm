@@ -171,7 +171,34 @@ the default metering pipeline:
 
 A model-catalog ConfigMap (`<release>-model-catalog`) is always generated from the
 `providers` values and consumed by metering and the rollup worker via
-`MODEL_CATALOG_FILE`.
+`MODEL_CATALOG_FILE`. The same ConfigMap also carries a flat
+`routing-overlay.json` discovery projection for the pinned PriceTag Kubernetes
+reader. `ROUTING_OVERLAY_CONFIGMAPS` explicitly selects this release-prefixed
+ConfigMap, and the metering Role grants only `get` on it and the main pipeline
+ConfigMap. `PIPELINE_CONFIGMAP` remains the main pipeline so provider discovery
+continues to work. Native gateway filters consume the separate versioned
+routing ConfigMaps, not this compatibility projection.
+
+The two catalog projections come from the same provider/model list and expose
+public IDs, provider names and owners without upstream credentials. Render
+tests check parity with both native routing overlays. The pinned PriceTag
+reader reports the public ID as `provider_refs.targetModel`; it does not expose
+the upstream target-model rewrite through this projection.
+
+The partner `GET /api/v1/models` endpoint still requires its own catalog bearer.
+Set `metering.partnerApi.existingSecret` to an approved pre-existing Secret
+with the seven keys documented in `values.yaml`. Without that wiring, the
+endpoint fails closed with HTTP 503 independently of catalog discovery.
+The management bearer is not a substitute for the catalog credential.
+
+Routing ConfigMaps use the pinned Praxis schema `1.0.0` content-addressed
+envelope. The semantic SHA-256 covers candidates, local site, network and
+selection policy, using canonical JSON. Aliases retain their target model
+and existing provider routing. Scope identifies the release namespace and
+gateway. Provenance identifies the Helm release and revision; because Helm
+supplies no persistent render timestamp, `rendered_at` is the explicit epoch
+sentinel `1970-01-01T00:00:00Z`, not a wall-clock deployment receipt. Repeated
+renders of unchanged inputs remain stable.
 
 See `examples/values-qos.yaml` for a complete working example.
 
@@ -215,5 +242,22 @@ See `examples/values-qos.yaml` for a complete working example.
 ```bash
 make lint          # Run helm lint across default and example values
 make test-maas-api # Check MaaS API runtime, database, and monitoring contracts
+make test-routing-overlays # Check envelope digests, alias routing, and canonical escaping
 make template-all  # Render all scenarios (OpenShift, K8s Ingress, multi-provider, external DB)
 ```
+
+To validate the generated alias configuration and every example's routing
+overlays against the exact pinned image, use an available AMD64 container
+runtime (Podman or Docker). This is opt-in, uses synthetic credentials and
+network-disabled temporary containers, and never accesses Kubernetes:
+
+```bash
+python3 tests/validate_praxis_image.py --engine docker
+# Or select an existing AMD64 Podman connection:
+python3 tests/validate_praxis_image.py --connection amd-remote
+```
+
+The image check also reproduces rejection of the original flat alias overlay
+and verifies that tampered content fails digest validation. Example overlay
+checks isolate routing from unrelated provider credential filters; they do
+not establish live backend connectivity or inference qualification.

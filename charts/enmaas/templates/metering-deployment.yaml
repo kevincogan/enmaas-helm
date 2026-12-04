@@ -96,6 +96,8 @@ spec:
                   fieldPath: metadata.namespace
             - name: PIPELINE_CONFIGMAP
               value: {{ $praxisCm | quote }}
+            - name: ROUTING_OVERLAY_CONFIGMAPS
+              value: {{ $catalogCm | quote }}
             - name: PIPELINE_CONFIGMAP_KEY
               value: "praxis.yaml"
             - name: ADMIN_USERS
