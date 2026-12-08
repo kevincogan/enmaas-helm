@@ -75,6 +75,45 @@ Usage: {{ include "enmaas.image" .Values.praxis.image }}
 {{/*
 Secret name helpers.
 */}}
+{{- define "enmaas.maasTLSEnabled" -}}
+{{- dig "enabled" false (default dict .Values.maasApi.tls) -}}
+{{- end -}}
+
+{{- define "enmaas.maasURL" -}}
+{{- $name := include "enmaas.componentName" (dict "root" . "component" "maas-api") -}}
+{{- if eq (include "enmaas.maasTLSEnabled" .) "true" -}}
+{{- printf "https://%s.%s.svc:%d" $name .Release.Namespace (int .Values.maasApi.ports.http) -}}
+{{- else -}}
+{{- printf "http://%s:%d" $name (int .Values.maasApi.ports.http) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "enmaas.maasCAMount" -}}
+- name: maas-ca
+  mountPath: /etc/enmaas/maas-ca
+  readOnly: true
+{{- end -}}
+
+{{- define "enmaas.maasCAVolume" -}}
+- name: maas-ca
+  configMap:
+    name: {{ required "maasApi.tls.caConfigMap is required when MaaS TLS is enabled" .Values.maasApi.tls.caConfigMap | quote }}
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end -}}
+
+{{/*
+Reject only overrides of the selected TLS profile's transport settings.
+*/}}
+{{- define "enmaas.assertMaaSTLSSettings" -}}
+{{- range .env -}}
+  {{- if has .name $.reserved -}}
+    {{- fail (printf "%s.extraEnv cannot override %s when MaaS TLS is enabled" $.component .name) -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "enmaas.internalAuthSecretName" -}}
 {{- default (include "enmaas.componentName" (dict "root" . "component" "internal-auth")) .Values.secrets.internalAuth.existingSecret }}
 {{- end }}

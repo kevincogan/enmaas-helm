@@ -1,6 +1,7 @@
 {{- $testName := include "enmaas.componentName" (dict "root" . "component" "test-connection") }}
+{{- $maasTLS := eq (include "enmaas.maasTLSEnabled" .) "true" }}
 {{- $praxisSvc := include "enmaas.componentName" (dict "root" . "component" "praxis") }}
-{{- $maasSvc := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
+{{- $maasUrl := include "enmaas.maasURL" . }}
 {{- $meteringSvc := include "enmaas.componentName" (dict "root" . "component" "metering") }}
 {{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
 {{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
@@ -50,7 +51,7 @@ spec:
           curl -fsS --connect-timeout 5 --max-time 15 "http://{{ $praxisSvc }}:{{ .Values.praxis.ports.unified | int }}/health"
           {{- end }}
           curl -fsS --connect-timeout 5 --max-time 15 "http://{{ $praxisSvc }}:{{ .Values.praxis.ports.metrics | int }}/healthy"
-          curl -fsS --connect-timeout 5 --max-time 15 "http://{{ $maasSvc }}:{{ .Values.maasApi.ports.http | int }}/health"
+          curl -fsS --connect-timeout 5 --max-time 15{{ if $maasTLS }} --cacert /etc/enmaas/maas-ca/ca.crt{{ end }} "{{ $maasUrl }}/health"
           curl -fsS --connect-timeout 5 --max-time 15 "http://{{ $meteringSvc }}:{{ .Values.metering.ports.http | int }}/ready"
           echo "All EnMaaS component health endpoints passed."
       securityContext:
@@ -68,3 +69,11 @@ spec:
         limits:
           cpu: 200m
           memory: 128Mi
+      {{- if $maasTLS }}
+      volumeMounts:
+        {{- include "enmaas.maasCAMount" . | nindent 8 }}
+      {{- end }}
+  {{- if $maasTLS }}
+  volumes:
+    {{- include "enmaas.maasCAVolume" . | nindent 4 }}
+  {{- end }}

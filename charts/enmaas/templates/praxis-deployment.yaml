@@ -1,4 +1,5 @@
 {{- $name := include "enmaas.componentName" (dict "root" . "component" "praxis") }}
+{{- $maasTLS := eq (include "enmaas.maasTLSEnabled" .) "true" }}
 {{- $configCm := include "enmaas.componentName" (dict "root" . "component" "praxis-config") }}
 {{- $openaiCm := include "enmaas.componentName" (dict "root" . "component" "praxis-routing-openai") }}
 {{- $unifiedCm := include "enmaas.componentName" (dict "root" . "component" "praxis-routing-unified") }}
@@ -118,6 +119,13 @@ spec:
                   key: {{ required (printf "providers.custom[%s].auth.secretKey is required" $prov.name) (dig "auth" "secretKey" "" $prov) }}
               {{- end }}
             {{- end }}
+            {{- if $maasTLS }}
+            {{- include "enmaas.assertMaaSTLSSettings" (dict "component" "praxis" "env" .Values.praxis.extraEnv "reserved" (list "SSL_CERT_FILE" "SSL_CERT_DIR")) }}
+            - name: SSL_CERT_FILE
+              value: /etc/ssl/certs/ca-certificates.crt
+            - name: SSL_CERT_DIR
+              value: /etc/enmaas/maas-ca
+            {{- end }}
             {{- with .Values.praxis.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -152,6 +160,9 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           volumeMounts:
+            {{- if $maasTLS }}
+            {{- include "enmaas.maasCAMount" . | nindent 12 }}
+            {{- end }}
             - name: config
               mountPath: /etc/praxis
               readOnly: true
@@ -181,6 +192,9 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        {{- if $maasTLS }}
+        {{- include "enmaas.maasCAVolume" . | nindent 8 }}
+        {{- end }}
         - name: config
           configMap:
             name: {{ $configCm }}

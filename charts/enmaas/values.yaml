@@ -233,6 +233,12 @@ maasApi:
     #    subscription-driven standalone profile; cluster-scoped, hence opt-in.
     enabled: false
 
+  # Opt in to verified private HTTPS on the existing API port.
+  tls:
+    enabled: false
+    serverSecret: "" # Existing TLS Secret with tls.crt (chain) and tls.key.
+    caConfigMap: "" # Existing public CA ConfigMap with ca.crt.
+
   ports:
     http: 8080
     metrics: 9090

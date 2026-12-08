@@ -17,9 +17,33 @@ It deploys the complete EnMaaS stack using pinned images by default. The chart r
 | PostgreSQL, when bundled | Bundled PostgreSQL 17 with separate `maas` and `metering` databases | `postgresql.image` | `registry.access.redhat.com/hi/postgresql` | `sha256:52e9435300b2fe89f8534e03e86d54179b86a1a4ca29a9c4bd426b000958a4b9` | Red Hat certified PostgreSQL 17 image |
 | Helm connection test | Chart connection and endpoint validation test pod | `tests.image` | `registry.access.redhat.com/ubi9/ubi-minimal` | `sha256:6b3eee1cd23c2a045648e963546a733110a5d53f190bce03157eff172d633892` | Red Hat Universal Base Image 9 minimal |
 
-The MaaS API is built exclusively from **[`redhat-et/maas-api`](https://github.com/redhat-et/maas-api)**. The pinned image's OCI source and revision labels identify that repository at commit `b169f5a725c30edfb2aafaa289d3621ffaf27345`. The chart runs its EnMaaS standalone profile with PostgreSQL configured through `DATABASE_URL`; the service applies its embedded schema migrations on startup and exposes HTTP health and metrics endpoints.
+The MaaS API is built exclusively from **[`redhat-et/maas-api`](https://github.com/redhat-et/maas-api)**. The pinned image's OCI source and revision labels identify that repository at commit `b169f5a725c30edfb2aafaa289d3621ffaf27345`. The chart runs its EnMaaS standalone profile with PostgreSQL configured through `DATABASE_URL`; the service applies its embedded schema migrations on startup and exposes API health and separate metrics endpoints.
 
 Image updates must come from `redhat-et/maas-api`; verify the OCI source and revision labels before updating the chart's repository and digest pin. A new image publication does not automatically change the chart's pinned digest.
+
+## Verified internal MaaS HTTPS
+
+Set `maasApi.tls.enabled=true`, `maasApi.tls.serverSecret` and
+`maasApi.tls.caConfigMap` for the HTTPS profile. Create these resources with
+your approved PKI in the release namespace before enabling it. Use a TLS
+Secret containing the server chain (`tls.crt`) and key (`tls.key`), and a
+separate ConfigMap containing only public CA material (`ca.crt`). Issue the
+certificate with a DNS SAN for `<rendered-maas-service>.<namespace>.svc`.
+No certificate or private key contents belong in Helm values.
+
+The existing private API port switches to HTTPS. Praxis, PriceTag and
+the Helm smoke hook verify the MaaS certificate. MaaS metrics and public
+Routes keep their existing transport configuration. Run `helm test` and verify
+actual authentication after installation or a certificate change. Restart
+MaaS after replacing the server certificate and restart the clients after
+changing their CA bundle. When the CA changes, roll out overlapping trust
+before rotating the server. Changing an installed release from HTTP to HTTPS
+can interrupt service during rollout. Roll back the chart settings and PriceTag
+image together to a previously compatible profile. Praxis and the
+cluster-mode PriceTag login retain their image roots and add the MaaS CA to
+process-wide trust. Select PriceTag deployment mode with the chart values. The default
+legacy HTTP profile is incompatible with a PriceTag revision that requires
+verified HTTPS.
 
 ## Security Defaults
 

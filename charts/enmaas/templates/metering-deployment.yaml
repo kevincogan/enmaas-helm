@@ -1,6 +1,12 @@
 {{- $name := include "enmaas.componentName" (dict "root" . "component" "metering") }}
-{{- $maasSvc := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
-{{- $maasUrl := printf "http://%s:%d" $maasSvc (int .Values.maasApi.ports.http) }}
+{{- $maasTLS := eq (include "enmaas.maasTLSEnabled" .) "true" }}
+{{- $maasUrl := include "enmaas.maasURL" . }}
+{{- if $maasTLS }}
+  {{- include "enmaas.assertMaaSTLSSettings" (dict "component" "metering" "env" .Values.metering.extraEnv "reserved" (list "DEPLOYMENT_MODE" "MAAS_API_URL" "MAAS_VALIDATE_URL" "KEY_SERVICE_URL" "MAAS_API_CA_FILE" "MAAS_VALIDATE_ALLOW_HTTP" "MAAS_API_INSECURE_SKIP_VERIFY" "KEY_SERVICE_INSECURE_SKIP_VERIFY")) }}
+  {{- if not .Values.metering.managementApi.enabled }}
+    {{- include "enmaas.assertMaaSTLSSettings" (dict "component" "metering" "env" .Values.metering.extraEnv "reserved" (list "SSL_CERT_DIR")) }}
+  {{- end }}
+{{- end }}
 {{- $praxisCm := include "enmaas.componentName" (dict "root" . "component" "praxis-config") }}
 {{- $catalogCm := include "enmaas.componentName" (dict "root" . "component" "model-catalog") }}
 {{- $meteringDbSecret := "" }}
@@ -209,6 +215,15 @@ spec:
             {{- end }}
             - name: MAAS_API_URL
               value: {{ $maasUrl | quote }}
+            {{- if $maasTLS }}
+            - name: MAAS_API_CA_FILE
+              value: /etc/enmaas/maas-ca/ca.crt
+            {{- if not .Values.metering.managementApi.enabled }}
+            # The existing image's cluster-mode login uses system roots.
+            - name: SSL_CERT_DIR
+              value: /etc/ssl/certs:/etc/pki/tls/certs:/etc/enmaas/maas-ca
+            {{- end }}
+            {{- end }}
             - name: KEY_SERVICE_URL
               value: {{ $maasUrl | quote }}
             - name: KEY_SERVICE_USER_HEADER
@@ -274,12 +289,18 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           volumeMounts:
+            {{- if $maasTLS }}
+            {{- include "enmaas.maasCAMount" . | nindent 12 }}
+            {{- end }}
             - name: model-catalog
               mountPath: /etc/praxis-catalog
               readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
+        {{- if $maasTLS }}
+        {{- include "enmaas.maasCAVolume" . | nindent 8 }}
+        {{- end }}
         - name: model-catalog
           configMap:
             name: {{ $catalogCm }}

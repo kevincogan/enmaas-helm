@@ -1,7 +1,6 @@
 {{- include "enmaas.validate" . -}}
-{{- $maasSvc := include "enmaas.componentName" (dict "root" . "component" "maas-api") }}
 {{- $meteringSvc := include "enmaas.componentName" (dict "root" . "component" "metering") }}
-{{- $validateUrl := printf "http://%s:%d/internal/v1/api-keys/validate" $maasSvc (int .Values.maasApi.ports.http) }}
+{{- $validateUrl := printf "%s/internal/v1/api-keys/validate" (include "enmaas.maasURL" .) }}
 {{- $meteringUrl := printf "http://%s:%d" $meteringSvc (int .Values.metering.ports.http) }}
 {{- $hasOpenai := eq (include "enmaas.hasOpenaiProviders" . | trim) "true" }}
 {{- $hasUnified := eq (include "enmaas.hasUnifiedProviders" . | trim) "true" }}
