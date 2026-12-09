@@ -45,6 +45,34 @@ process-wide trust. Select PriceTag deployment mode with the chart values. The d
 legacy HTTP profile is incompatible with a PriceTag revision that requires
 verified HTTPS.
 
+The qualified fail-closed profile uses these values with the serving Secret
+and CA ConfigMap described above.
+
+```yaml
+maasApi:
+  tls:
+    enabled: true
+    serverSecret: maas-serving
+    caConfigMap: maas-trust
+
+metering:
+  modelAccessEnforcement: enforce
+
+praxis:
+  metering:
+    modelPolicyCheck: true
+    modelPolicyFailOpen: false
+    failOpen: false
+```
+
+Use compatible PriceTag and Praxis images with the default `external_metering`
+filter (`praxis.enmaasPolicy.enabled=false`). PriceTag enforces model grants
+in `enforce` mode, and Praxis checks the metering decision before dispatch. These
+settings fail closed if metering is unavailable. Operators and release owners
+choose the availability policy for each deployment. The chart defaults remain
+unchanged. Praxis strips the internal `X-Model` header after routing and
+metering and before sending requests to providers.
+
 ## Security Defaults
 
 - **Bring your own provider Secrets**: Upstream LLM API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, Vertex SA JSON, custom upstreams) are **never** stored in `values.yaml`. Every enabled provider references a pre-existing Kubernetes `Secret` via `existingSecret`.

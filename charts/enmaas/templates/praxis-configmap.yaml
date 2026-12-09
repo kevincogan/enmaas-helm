@@ -214,6 +214,7 @@ data:
             request_remove:
               - accept-encoding
               - x-praxis-ai-provider
+              - x-model
 
 {{- $openaiHostClusters := list -}}
 {{- if .Values.providers.openai.enabled -}}
@@ -465,6 +466,7 @@ data:
             request_remove:
               - accept-encoding
               - x-praxis-ai-provider
+              - x-model
 
 {{- $unifiedHostClusters := list -}}
 {{- if .Values.providers.anthropic.enabled -}}

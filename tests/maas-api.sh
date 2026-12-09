@@ -72,6 +72,7 @@ grep -A1 'name: SECURE$' "$test_dir/old-values.yaml" | grep -Fq 'value: "false"'
 tls_args=(
   --namespace tls-check
   -f examples/values-multi-provider.yaml
+  --set providers.anthropic.enabled=true
   --set maasApi.ports.http=8181
   --set maasApi.tls.enabled=true
   --set maasApi.tls.serverSecret=server-tls
@@ -106,6 +107,38 @@ if grep -Eq 'secretName: "server-tls"|/etc/enmaas/maas-tls' "$test_dir/tls-clien
   echo 'FAIL: MaaS server key is referenced by a client' >&2
   exit 1
 fi
+
+# Keep the model header through routing, metering, and provider credential
+# selection, then remove it before the load balancer on both request chains.
+awk '
+  /^---$/ { in_chains = 0; chain = ""; removing = 0 }
+  /^    filter_chains:$/ { in_chains = 1 }
+  in_chains && /^      - name: / { chain = $3; filter = ""; removing = 0 }
+  chain && /^          - filter: / { filter = $3; order[chain, filter] = NR; removing = 0 }
+  chain && filter == "credential_injection" && /^                strip_client_credential: true$/ { credentials[chain] = NR }
+  chain && filter == "headers" && /^            [a-z_]+:/ { removing = ($1 == "request_remove:") }
+  chain && filter == "headers" && /^            conditions:/ { conditional[order[chain, filter]] = 1 }
+  chain && removing && /^              - x-model$/ {
+    scrub[chain] = order[chain, filter]
+    count[chain]++
+  }
+  END {
+    split("openai unified", expected)
+    for (i in expected) {
+      name = expected[i]
+      model = order[name, "model_to_header"]
+      route = order[name, "intelligent_route"]
+      meter = order[name, "external_metering"]
+      upstream = order[name, "load_balancer"]
+      if (!(count[name] == 1 && !conditional[scrub[name]] && model > 0 && model < route && route < meter &&
+            meter < credentials[name] && credentials[name] < scrub[name] && scrub[name] < upstream)) {
+        print "FAIL: expected late x-model removal in the " name " filter chain" > "/dev/stderr"
+        failed = 1
+      }
+    }
+    exit failed
+  }
+' "$test_dir/tls-clients.yaml"
 
 # The current PriceTag image uses system roots for cluster-mode login.
 helm template enmaas charts/enmaas "${tls_args[@]}" --set metering.managementApi.enabled=false \
